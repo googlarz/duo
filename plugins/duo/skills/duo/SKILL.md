@@ -51,7 +51,8 @@ If `mcp__duo-progress__progress` is among your tools (including deferred; load w
   - skip the plan gate and the early reviewer (you write the plan; Haiku sessions excepted, section 10);
   - one agent at a time, read-only included; workers at most `medium`; keep the verifier;
   - the final `duo-reviewer` only for tasks the plan marked risky, otherwise you review;
-  - escalation stops at `medium` (report instead); no `duo-opus` or `duo-fable`.
+  - escalation stops at `medium` (report instead); no `duo-opus` or `duo-fable`;
+  - no loops or swarms (section 12a): a loop task gets the normal attempts (section 12), swarm items run as ordinary tasks, one at a time.
 - **>= 95%:** start no new tasks (a verifier or reviewer for finished work may still run); report state.
 - If the history forecast says the run would cross 80%, say so in the plan and offer a smaller scope. With no reading at all, proceed, but say once in the plan and once in the final report that the usage guard is off and `/duo:setup` turns it on (docs/usage-limits.md).
 - If `~/.claude/duo-limit-hit.json` exists (check before the first dispatch and between dispatches), read `limits.md` and follow it.
@@ -117,18 +118,34 @@ Otherwise send the request, your notes, the relevant CLAUDE.md rules and the fil
 
 ## 11. Delegate, verify, review
 
-- Use the Agent tool with the tier agent as `subagent_type`. Run independent tasks in parallel (at most 3 workers at once; at the cap, section 5), chain dependent ones. The worker has no access to this chat: brief it with paths, decided specs, constraints and the exact verification.
+- Use the Agent tool with the tier agent as `subagent_type`. Run independent tasks in parallel (at most 3 workers at once; at the cap, section 5), chain dependent ones. For more than about 10 items sharing one brief, use a Workflow swarm instead (section 12a). The worker has no access to this chat: brief it with paths, decided specs, constraints and the exact verification.
 - After the first task other tasks depend on, run `duo-verifier` plus your own check before fanning out. Otherwise verify per dependency wave (fresh verifier, never the writer); skip for pure config or doc edits. Early `duo-reviewer` only for risky tasks (section 6).
 - Check each report against its brief; then **one** `duo-reviewer` pass over the combined diff before closing (at the cap, section 5), given the brief(s), the changed paths and the verifier output.
 - Outcome per task: accept, return with a precise defect list, or escalate. Verifier, advisor (critique) and reviewer reports open with `PASS` or `FAIL`.
 
 ## 12. Escalation
 
-Max 2 attempts in total per task.
+Max 2 attempts in total per task (loop tasks: section 12a).
 - A failed attempt: a defect found by you, the verifier or the reviewer; an empty worker report (inspect the diff, then re-brief); a verifier with neither PASS nor FAIL. **Partial** counts too: a worker's "partially done", or a verifier or reviewer PARTIAL; the retry brief names the unfinished or unverified part.
 - A worker or turn that died from a rate limit (a limit marker newer than the baseline, `limits.md`) is interrupted, not a failed attempt.
 - On failure jump straight to the Sonnet tier the defect list implies (not rung by rung), with the defect list in the brief. After the second failure re-plan or ask the user.
 - `duo-opus` works a task only after Sonnet max failed on it and after asking the user, or when the user pre-approved Opus in the task. If it also fails, or the plan marks a task very high-stakes, `duo-fable` takes it (once per flow, section 6). At the cap, report instead of escalating.
+
+## 12a. Loops and swarms
+
+**Loop** (replaces the 2 attempts): only for a task whose done is a pass/fail command (tests, build, lint) unlikely to pass first try. Mark it in the plan as `loop: <command>, limit 3` (iteration limit 5 at most).
+- Each iteration is a new worker on the same tier, briefed with the last failing output; run the command after each. Partial and empty reports count as iterations; a rate-limit death does not (section 12).
+- Stop when the command passes, at the iteration limit, on the same failure twice, or when usage reaches the cap (section 5). A loop stopped by the usage cap is not a failed loop: section 5 applies.
+- The worker may not edit the check (tests, config, the command); a diff that touches it ends the loop as failed.
+- On a pass, a fresh `duo-verifier` runs the command once more. A failed loop has used up the task's attempts: report or re-plan; no further retry or escalation without asking.
+
+**Swarm** (the Workflow tool): only for many items under one brief, and only when the user asked for it in their own words; otherwise offer it in one line and run waves of at most 3.
+- The 3-worker cap does not apply inside a swarm. Never at the usage cap (section 5), never `duo-opus` or Fable per item. State the agent count and an item budget first.
+- Pilot on 2-3 items and check them before the rest; check every item mechanically and have a fresh verifier sample the results.
+- A swarm is never fast path: the final `duo-reviewer` pass applies.
+- Whether the panel shows swarm agents is unverified: say so.
+
+In the history file a loop or a swarm counts as one task, so forecasts from such runs are rough.
 
 ## 13. Close
 
