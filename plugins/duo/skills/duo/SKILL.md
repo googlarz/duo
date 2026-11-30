@@ -135,9 +135,9 @@ Max 2 attempts in total per task (loop tasks: section 12a).
 
 **Loop** (replaces the 2 attempts): only for a task whose done is a pass/fail command (tests, build, lint) unlikely to pass first try. Mark it in the plan as `loop: <command>, limit 3` (iteration limit 5 at most).
 - Each iteration is a new worker on the same tier, briefed with the last failing output; run the command after each. Partial and empty reports count as iterations; a rate-limit death does not (section 12).
-- Stop when the command passes, at the iteration limit, on the same failure twice, or when usage reaches the cap (section 5). A loop stopped by the usage cap is not a failed loop: section 5 applies.
+- Stop when the command passes and the verifier accepts (below), at the iteration limit, on the same failure twice, or when usage reaches the cap (section 5). A loop stopped by the usage cap is not a failed loop: section 5 applies.
 - The worker may not edit the check (tests, config, the command); a diff that touches it ends the loop as failed.
-- On a pass, a fresh `duo-verifier` runs the command once more. A failed loop has used up the task's attempts: report or re-plan; no further retry or escalation without asking.
+- On a pass, a fresh `duo-verifier` runs the command once more and checks the work against the brief. Any verifier result other than PASS means the task is not accepted and that iteration failed: if iterations remain, the next worker gets the verifier's output (the check stays off limits); the same finding twice counts for the same-failure-twice stop. With none left, the loop has failed. A failed loop has used up the task's attempts: report or re-plan; no further retry or escalation without asking.
 
 **Swarm** (the Workflow tool): only for many items under one brief, and only when the user asked for it in their own words; otherwise offer it in one line and run waves of at most 3.
 - The 3-worker cap does not apply inside a swarm. Never at the usage cap (section 5), never `duo-opus` or Fable per item. State the agent count and an item budget first.
