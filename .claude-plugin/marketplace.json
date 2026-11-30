@@ -19,7 +19,7 @@
       "name": "duo",
       "source": "./plugins/duo",
       "description": "Skill: Fable plans and reviews, Sonnet works; a subscription-friendly flow aware of usage limits.",
-      "version": "0.14.1",
+      "version": "0.14.2",
       "category": "skill"
     },
     {
