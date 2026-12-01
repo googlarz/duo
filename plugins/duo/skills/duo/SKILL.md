@@ -141,6 +141,7 @@ Max 2 attempts in total per task (loop tasks: section 12a).
 
 **Swarm** (the Workflow tool): only for many items under one brief, and only when the user asked for it in their own words; otherwise offer it in one line and run waves of at most 3.
 - The 3-worker cap does not apply inside a swarm. Never at the usage cap (section 5), never `duo-opus` or Fable per item. State the agent count and an item budget first.
+- The brief states the input scope (accepted types and ranges, what is out of scope); the verifier and the reviewer get the same scope, and behaviour outside it is not a defect.
 - Pilot on 2-3 items and check them before the rest; check every item mechanically and have a fresh verifier sample the results.
 - An item fails on a failed check, a defect found by you, the verifier or the reviewer, or a missing, empty or partial result (a rate-limit death is interrupted, not a failure: section 12). This replaces section 12's tier jump: one retry by a new worker on the same tier, briefed with the finding, outside the swarm in waves of at most 3; at the usage cap, no retry, report it. Then report; no escalation without asking.
 - A defect found in the sample means the unsampled items are verified too.
