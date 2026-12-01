@@ -1,6 +1,6 @@
 ---
 name: receipt
-description: Show a shareable markdown receipt of the current or last duo run: every agent with its model, effort, steps, tokens, estimated cost, the reason for its tier, the checker's verdict and the files it edited. Invoke with /duo:receipt.
+description: "Show a shareable markdown receipt of the current or last duo run: every agent with its model, effort, steps, tokens, estimated cost, the reason for its tier, the checker's verdict and the files it edited. Invoke with /duo:receipt."
 disable-model-invocation: true
 ---
 

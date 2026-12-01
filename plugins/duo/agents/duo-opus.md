@@ -1,6 +1,6 @@
 ---
 name: duo-opus
-description: Duo worker (opus, xhigh effort). Escalation only: tasks Sonnet max could not solve, and only with the user's consent. Spawned only by the /duo orchestrator.
+description: "Duo worker (opus, xhigh effort). Escalation only: tasks Sonnet max could not solve, and only with the user's consent. Spawned only by the /duo orchestrator."
 model: opus
 effort: xhigh
 disallowedTools: Agent

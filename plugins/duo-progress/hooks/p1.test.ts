@@ -94,16 +94,16 @@ test('verdict: a worker that answers "Partial results" shows no badge, a reviewe
 
 // ---- 2. an interrupted run is stopped, not failed ----
 
-test('stopped: an interrupted run is a stopped card and leaves the failed count and the warning band; max_turns stays failed', async ($, on) => {
+test('stopped: an interrupted run is a stopped card and leaves the failed count and the warning band; an error stays failed', async ($, on) => {
   setup(on)
   await spawn($, 's1', 'Long job', 'general-purpose')
   await spawn($, 's2', 'Capped job', 'general-purpose')
-  await $.turn.complete({ agentId: 's1', reason: 'interrupted', answer: '' } as never)
-  await $.turn.complete({ agentId: 's2', reason: 'max_turns', answer: '' } as never)
+  await $.turn.complete({ agentId: 's1', reason: 'aborted', isAborted: true, answer: '' } as never)
+  await $.turn.complete({ agentId: 's2', reason: 'error', isAborted: false, answer: '' } as never)
   const md = await receipt($)
   expect(md).toContain('| stopped |')
   expect(md).toContain('| failed |')
-  expect(await bandSrc($)).toContain('⚠ 1') // only the capped job needs a look
+  expect(await bandSrc($)).toContain('⚠ 1') // only the errored job needs a look
   const src = await drawn($)
   expect(src).toContain('stopped')
   expect(src).toContain('error')
@@ -424,7 +424,7 @@ test('detectLang: the settings language, then the locale, else English; the new 
   on('session.start', async () => ({ cwd: '/repo' }) as never)
   const start = () => $.session.start({ source: 'startup', cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
   await spawn($, 'l1', 'Lang job')
-  await $.turn.complete({ agentId: 'l1', reason: 'interrupted', answer: '' } as never)
+  await $.turn.complete({ agentId: 'l1', reason: 'aborted', isAborted: true, answer: '' } as never)
   try {
     settings = 'Russian'
     await start()

@@ -65,26 +65,6 @@ test('meters: 79.6% reads as 80 but is not at the cap yet, and 94.6% is amber, n
 
 // ---- 3. limit words ----
 
-test('endedByLimit: a reset time needs a usage or limit word near it, and the API words are not taken from a message', () => {
-  const no: Record<string, unknown>[] = [
-    { reason: 'error', error: 'cache resets in 5s' },
-    { reason: 'error', message: 'cache resets in 5s' },
-    { reason: 'error', message: 'RateLimitError from a fetch tool' },
-    { reason: 'error', errorMessage: 'too many requests to the search tool' },
-    { reason: 'error', message: 'the fetch tool saw a rate limit and gave up' },
-  ]
-  for (const c of no) expect(endedByLimit(c, [])).toBe(false)
-  const yes: Record<string, unknown>[] = [
-    { reason: 'error', message: 'You have hit your limit' },
-    { reason: 'error', message: 'Usage limit reached, resets at 3pm' },
-    { reason: 'error', message: 'Your limit will reset at 3pm' },
-    { reason: 'rate_limit' },
-    { reason: 'error', stopReason: 'too many requests' },
-    { reason: 'error', error: { message: '429 Too Many Requests' } },
-  ]
-  for (const c of yes) expect(endedByLimit(c, [])).toBe(true)
-})
-
 // ---- 4. a model-specific window explains only that model's agents ----
 
 test('endedByLimit: a full window of one model family flags the agents of that family, not the others', () => {

@@ -1,6 +1,6 @@
 # duo
 
-Fable plans and reviews, Sonnet works. An orchestrated delivery flow for Claude subscriptions, where the usage limit is the budget. `/duo:duo <task>` (or `/duo <task>`, see below): Fable writes the plan first, Sonnet workers implement at the effort the task needs, and Fable reviews the result.
+Fable plans and reviews, Sonnet works. An orchestrated delivery flow for Claude subscriptions, where the usage limit is the budget. `/duo:duo <task>`: Fable writes the plan first, Sonnet workers implement at the effort the task needs, and Fable reviews the result.
 
 ## Install
 
@@ -9,7 +9,7 @@ Fable plans and reviews, Sonnet works. An orchestrated delivery flow for Claude 
 /plugin install duo@duo
 ```
 
-Run it as `/duo:duo <task>`; a bare `/duo` is unconfirmed. The agents are namespaced (`duo:duo-high`); the skill finds them either way.
+Run it as `/duo:duo <task>`; whether a bare `/duo` also works is unconfirmed. The agents are namespaced (`duo:duo-high`); the skill finds them either way.
 
 ## Stages
 
@@ -26,19 +26,19 @@ Run it as `/duo:duo <task>`; a bare `/duo` is unconfirmed. The agents are namesp
 
 ## Rules of thumb
 
-- **Gate budget:** the advisor writes the plan (one call) and may be asked for at most one extra critique or judgment call, not at the cap; the reviewer runs once as the final pass, plus one early pass only for risky tasks; `duo-opus` only with your consent; `duo-fable` at most once per flow, whichever route calls it (last resort or very high stakes).
-- **Fast path:** <= 2 tasks, none marked risky, skips advisor and reviewer (the orchestrator writes the plan); only the verifier runs. **Lite path:** 3-4 low-risk tasks, the advisor still writes the plan, keep the verifier and one final review. On Haiku the plan gate is mandatory and wins over the fast path and the 80% skip (except at >= 95%). Default effort ceiling is `high`; xhigh/max only after a failed attempt or an unclear root cause.
-- **Escalation cap:** max 2 attempts per task (loop tasks excepted, below) (a partial result counts as a failed attempt); a failure jumps straight to the Sonnet tier the defect list implies.
-- **Loops and swarms:** a task with a pass/fail command may loop (iteration limit 3, 5 at most; stops on a pass, the same failure twice or the usage cap; the check is read-only; a fresh verifier confirms a pass, and anything but its PASS sends the loop on within the same limit). Many items under one brief go to a Workflow swarm only when you ask for it, after a 2-3 item pilot; the brief states the input scope; a failed item gets one retry, and a defect in the sample gets the other items verified too. Neither runs at the usage cap.
+- **Gate budget:** the advisor writes the plan (one call) and may be asked for at most one extra critique or judgment call, not at the cap; the reviewer runs once as the final pass, plus one early pass only for risky tasks; `duo-opus` and `duo-fable` as workers only with your consent (a rule or instruction that pre-approves the model counts); `duo-fable` at most once per flow, whichever route calls it (last resort or very high stakes; for a second very-high-stakes task it asks you).
+- **Fast path:** <= 2 tasks, none marked risky, skips advisor and reviewer (the orchestrator writes the plan); only the verifier runs. **Lite path:** 3-4 low-risk tasks, the advisor still writes the plan, keep the verifier and one final review; unlike the full path (5+ tasks or any risky one) there is no extra advisor call and no early review. On Haiku the plan gate is mandatory and wins over the fast path and the 80% skip (except at >= 95%, and for a trivial one-line change, which is done directly). Default effort ceiling is `high`; xhigh/max only after a failed attempt or an unclear root cause.
+- **Escalation cap:** per task at most 2 Sonnet attempts (loop tasks excepted, below), then one `duo-opus` attempt (only if the second attempt was at max and failed) and one `duo-fable` attempt (once per flow). Partial and blocked results count as failed attempts (a blocked one that asks a question or reports a wrong check or brief is resolved first); a rate-limit death does not. A failure jumps straight to the Sonnet tier the defect list implies.
+- **Loops and swarms:** a task with a pass/fail command may loop (iteration limit 3, 5 at most; stops on a pass, the same failure twice or the usage cap, where spent iterations count against the 2 attempts; the check is read-only; a fresh verifier confirms a pass, and anything but its PASS sends the loop on within the same limit). Every brief states the input scope, and behaviour outside it is not a defect. Many items under one brief go to a Workflow swarm only when you ask for it, after a 2-3 item pilot (otherwise, or without the Workflow tool, waves); a failed item gets one retry, and a defect in the sample gets the other items verified too. Neither runs at the usage cap.
 - **Verdicts:** the verifier, the reviewer and the advisor (when it critiques) open their report with `PASS` or `FAIL`; PARTIAL counts as FAIL and names what is unverified.
-- **Usage limits:** usage comes from the `duo-progress` `usage` tool first and from a fresh `~/.claude/duo-usage.json` second. At >= 80% in any window (the cap) the plan gate and early reviewer are skipped, agents run one at a time, workers are capped at medium and escalation stops at medium (it reports instead); the final reviewer then runs only for tasks the plan marked risky, otherwise the orchestrator reviews itself; at >= 95% nothing new starts. A limit marker (`~/.claude/duo-limit-hit.json`) written by the `StopFailure` hook is a hint: it counts only if its time is newer than the baseline read before the first dispatch and the five-hour window has not reset. If the orchestrator's own turn died, say "continue" and the flow resumes from the report. Details in [docs/usage-limits.md](docs/usage-limits.md).
+- **Usage limits:** usage comes from the `duo-progress` `usage` tool first and from a fresh `~/.claude/duo-usage.json` second. At >= 80% in any window (the cap) the plan gate and early reviewer are skipped, agents run one at a time, workers are capped at medium and escalation stops at medium (it reports instead); the final reviewer then runs only for tasks the plan marked risky, otherwise the orchestrator reviews itself; at >= 95% nothing new starts. A limit marker (`~/.claude/duo-limit-hit.json`) written by the `StopFailure` hook is a hint: it counts only if its time is newer than the baseline read before the first dispatch and the five-hour window has not reset; a worker error naming a rate or usage limit counts too. Whenever it delegates, duo keeps the plan and task states in a file outside the repo; if the orchestrator's own turn died, say "continue" and the flow resumes from that file. Details in [docs/usage-limits.md](docs/usage-limits.md).
 - **Small tasks:** use `opusplan` or plain Sonnet instead.
 - Worker agents are generated by `scripts/gen-agents.sh` (edit the shared body there, not the generated worker files). The skill keeps rare branches in `limits.md`, `sessions.md` and `history.md` next to `SKILL.md`.
 - Effort levels low, medium, high, xhigh and max for Sonnet 5.5 are per Claude Code docs (`model-config`); on older Sonnet an unsupported level falls back to the highest supported one. Check your version.
 
 ## Set up usage awareness
 
-Run `/duo:setup` once: after you say yes it adds a small helper to your status line (your own status line keeps working) and duo keeps the helper up to date by itself. Manual steps are in [docs/usage-limits.md](docs/usage-limits.md). Without `duo-progress` and without this helper the guard is off (no usage reading, no downshifting) and duo says so in the plan. The cache can also go stale (>15 min) during long subagent waits; the skill then ignores it.
+Run `/duo:setup` once: after you say yes it adds a small helper to your status line (your own status line keeps working) and duo upgrades older versions of the helper by itself (a copy you edit is kept). Manual steps are in [docs/usage-limits.md](docs/usage-limits.md). Without `duo-progress` and without this helper the guard is off (no usage reading, no downshifting) and duo says so in the plan. The cache can also go stale (>15 min) during long subagent waits; the skill then ignores it.
 
 ## Read-only agents
 

@@ -1,6 +1,6 @@
 ---
 name: duo-xhigh
-description: Duo worker (sonnet, xhigh effort). Unfamiliar or messy code, unclear root cause, non-obvious architecture. Spawned only by the /duo orchestrator.
+description: "Duo worker (sonnet, xhigh effort). Unfamiliar or messy code, unclear root cause, non-obvious architecture. Spawned only by the /duo orchestrator."
 model: sonnet
 effort: xhigh
 disallowedTools: Agent

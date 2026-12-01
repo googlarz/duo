@@ -13,7 +13,10 @@ const pane = { title: '', isFocused: false, bodyColumns: 80, placement: 'dock', 
 const spawn = ($: Engine, id: string, description: string, type = 'duo-high') =>
   $.agent.spawn({ tool_use_id: id, prompt: 'p', description, subagentType: type, provider: 'engine', parentModel: 'claude-sonnet-5-5', background: false, fork: false } as never)
 
+const apiError = ($: Engine, agentId: string, error: string) => $.classic.StopFailure({ hook_event_name: 'StopFailure', agent_id: agentId, error } as never)
+
 const setup = (on: On, pct = 10) => {
+  on('classic.StopFailure', () => ({}) as never)
   const st = { t: 1000, pct }
   on('clock.now', () => ({ value: st.t }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -108,47 +111,25 @@ test('limit: counted apart from failed in the top line and the needs list', () =
   expect(detailLines(list[0], 10)[3]).toContain('Status: limit')
 })
 
-test('endedByLimit: reads the reason and error words, or a full window', () => {
-  expect(endedByLimit({ reason: 'error', error: 'Claude usage limit reached' }, [])).toBe(true)
-  expect(endedByLimit({ reason: 'rate_limit' }, [])).toBe(true)
-  expect(endedByLimit({ reason: 'error', error: { message: '429 Too Many Requests' } }, [])).toBe(true)
-  expect(endedByLimit({ reason: 'error', error: 'connection reset' }, [{ kind: 'five_hour', percentUsed: 40 }])).toBe(false)
-  // A full window only explains a bare error stop (no words at all); an error that says something else is that error.
-  expect(endedByLimit({ reason: 'error', error: 'connection reset' }, [{ kind: 'five_hour', percentUsed: 100 }])).toBe(false)
-  expect(endedByLimit({ reason: 'error' }, [{ kind: 'five_hour', percentUsed: 100 }])).toBe(true)
-  expect(endedByLimit({ reason: 'error' }, [{ kind: 'five_hour', percentUsed: 40 }])).toBe(false)
-})
-
-test('endedByLimit: ordinary stops that merely contain the word are not limit stops', () => {
-  const full = [{ kind: 'seven_day', percentUsed: 100 }]
-  const no: Record<string, unknown>[] = [
-    { reason: 'max_turns', error: 'Reached the turn limit' },
-    { reason: 'error', error: 'Reached the context limit' },
-    { reason: 'error', error: 'hit the output limit' },
-    { reason: 'error', error: 'disk quota exceeded' },
-    { reason: 'error', error: 'TypeError at register.tsx line 429' },
-    { reason: 'error', error: 'prompt is too long: token limit exceeded' },
-    { reason: 'error', answer: 'I was adding the rate limit middleware when the build broke' }, // the agent's prose is not scanned
-    { reason: 'interrupted' },
-    { reason: 'max_turns' },
-  ]
-  for (const c of no) expect(endedByLimit(c, [])).toBe(false)
-  // A window reading 100% does not turn them into limit stops either (the answer-only error has no error text of its own).
-  for (const c of no.filter(x => x.answer === undefined)) expect(endedByLimit(c, full)).toBe(false)
-})
-
-test('endedByLimit: the real usage and rate limit phrasings count', () => {
-  for (const error of ['You have hit your limit', "You've hit your limit - resets 5pm", 'Claude usage limit reached', 'Weekly limit reached, resets at 3pm', 'rate_limit_error', 'API rate limit exceeded', 'HTTP 429 Too Many Requests', 'You have reached the usage limit'])
-    expect(endedByLimit({ reason: 'error', error }, [])).toBe(true)
-  expect(endedByLimit({ reason: 'error', stopReason: 'rate_limit' }, [])).toBe(true)
+test('endedByLimit: only an API error can be a limit stop; the named kind decides, else a full window', () => {
+  const full = [{ kind: 'five_hour', percentUsed: 100 }]
+  const low = [{ kind: 'five_hour', percentUsed: 40 }]
+  expect(endedByLimit({ reason: 'error' }, full)).toBe(true)
+  expect(endedByLimit({ reason: 'error' }, low)).toBe(false)
+  expect(endedByLimit({ reason: 'error' }, low, 0, '', 'rate_limit')).toBe(true)
+  expect(endedByLimit({ reason: 'error' }, full, 0, '', 'invalid_request')).toBe(false)
+  expect(endedByLimit({ reason: 'error' }, full, 0, '', 'unknown')).toBe(true)
+  for (const reason of ['answer', 'aborted', 'refusal']) expect(endedByLimit({ reason }, full, 0, '', 'rate_limit')).toBe(false)
 })
 
 test('limit: turn.complete marks the run, and a plain error does not', async ($, on) => {
   setup(on)
   await spawn($, 'a1', 'Hits the cap')
   await spawn($, 'a2', 'Breaks')
-  await $.turn.complete({ agentId: 'a1', reason: 'error', error: 'You have hit your limit' } as never)
-  await $.turn.complete({ agentId: 'a2', reason: 'error', error: 'bad request' } as never)
+  await apiError($, 'a1', 'rate_limit')
+  await apiError($, 'a2', 'invalid_request')
+  await $.turn.complete({ agentId: 'a1', reason: 'error' } as never)
+  await $.turn.complete({ agentId: 'a2', reason: 'error' } as never)
   const src = await drawn(await mount($))
   expect(src).toContain('>limit')
   expect(src).toContain('>error')
@@ -214,8 +195,9 @@ test('limit: tally, stage groups, the needs list and the receipt agree on failed
 test('terminal: the grouped header adds up (running + done + failed + limit = started) and says limit', async ($, on) => {
   setup(on)
   for (let i = 1; i <= 9; i++) await spawn($, `a${i}`, `s:Task ${i}`)
-  await $.turn.complete({ agentId: 'a1', reason: 'error', error: 'You have hit your limit' } as never)
-  await $.turn.complete({ agentId: 'a2', reason: 'error', error: 'bad request' } as never)
+  await apiError($, 'a1', 'rate_limit')
+  await $.turn.complete({ agentId: 'a1', reason: 'error' } as never)
+  await $.turn.complete({ agentId: 'a2', reason: 'error' } as never)
   for (let i = 3; i <= 8; i++) await $.turn.complete({ agentId: `a${i}`, reason: 'answer', answer: 'ok' } as never)
   const ui = await mount($, 'terminal')
   expect(await ui.find({ type: 'Text', text: /1 running · 6 done · 1 failed · 1 limit · 9 started so far/ })).toBeDefined()

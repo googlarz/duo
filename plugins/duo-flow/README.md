@@ -29,4 +29,11 @@ duo-flow is the original flow plus renames and an always-parallel rule, and a sm
 
 The skill and the agents run fine alone. With the [duo-progress](../duo-progress) mod installed, the orchestrator reports the plan and accepted tasks to a progress bar above the prompt, and each worker reports its own steps to the agents panel. Without the mod those calls are skipped.
 
-Install instructions are in the [repository README](../../README.md).
+## Install
+
+```
+/plugin marketplace add googlarz/duo
+/plugin install duo-flow@duo
+```
+
+Restart Claude Code. To update: `claude plugin marketplace update duo`, then `claude plugin update duo-flow@duo`. Uninstall and the other plugins are covered in the [repository README](../../README.md).

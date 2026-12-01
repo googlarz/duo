@@ -78,6 +78,91 @@ type ProgressInput = {
 }
 
 // ---------------------------------------------------------------------------
+// State is the host's, and an older version of this plugin may have written it (it survives a reload): every read goes
+// through these, so a missing or mistyped field never breaks a render.
+
+type Bag = Record<string, unknown>
+const isBag = (v: unknown): v is Bag => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const isText = (v: unknown): v is string => typeof v === 'string'
+const safeNum = (v: unknown, fallback = 0): number => (isNum(v) ? v : fallback)
+const safeText = (v: unknown, fallback = ''): string => (isText(v) ? v : fallback)
+// An optional field of the wrong type is dropped, not defaulted.
+const keepIf = (o: Bag, ok: (v: unknown) => boolean, keys: readonly string[]): void => {
+  for (const k of keys) if (k in o && o[k] !== undefined && !ok(o[k])) delete o[k]
+}
+const listOf = <T,>(v: unknown, ok: (x: unknown) => boolean): T[] => (Array.isArray(v) ? (v.filter(ok) as T[]) : [])
+
+const safeTask = (v: Bag): PlannedTask => {
+  const t: Bag = { ...v, title: v.title, tier: safeText(v.tier), after: listOf<number>(v.after, isNum) }
+  keepIf(t, isText, ['why'])
+  keepIf(t, x => typeof x === 'boolean', ['accepted'])
+  return t as unknown as PlannedTask
+}
+
+const safeFlow = (v: unknown): Flow | null => {
+  if (!isBag(v)) return null
+  const f: Bag = {
+    ...v,
+    title: safeText(v.title, DEFAULT_TITLE),
+    total: safeNum(v.total),
+    done: safeNum(v.done),
+    running: safeNum(v.running),
+    phase: PHASES.includes(v.phase as Phase) ? v.phase : 'plan',
+    isFinished: v.isFinished === true,
+    tasks: listOf<Bag>(v.tasks, t => isBag(t) && isText(t.title)).map(safeTask),
+  }
+  keepIf(f, isText, ['note'])
+  keepIf(f, isNum, ['since'])
+  return f as unknown as Flow
+}
+
+const safeRow = (v: Bag): AgentRun => {
+  const a: Bag = {
+    ...v,
+    type: safeText(v.type),
+    description: safeText(v.description),
+    model: safeText(v.model),
+    status: v.status === 'running' || v.status === 'done' ? v.status : 'failed',
+    startedAt: safeNum(v.startedAt),
+    contextTokens: safeNum(v.contextTokens),
+    contextMax: safeNum(v.contextMax, 1),
+    tokens: safeNum(v.tokens),
+    costUsd: safeNum(v.costUsd),
+    steps: safeNum(v.steps),
+    round: safeNum(v.round, 1),
+  }
+  keepIf(a, isText, ['agentId', 'mainModel', 'effort', 'stepNote', 'action', 'result', 'prompt', 'answer', 'why', 'apiError'])
+  keepIf(a, isNum, ['endedAt', 'lastAt', 'stepDone', 'stepTotal', 'inFlight'])
+  keepIf(a, x => x === 'pass' || x === 'fail', ['verdict'])
+  if (a.stepPlan !== undefined) a.stepPlan = listOf(a.stepPlan, isText)
+  if (a.files !== undefined) a.files = listOf(a.files, isText)
+  if (a.ticks !== undefined) a.ticks = listOf(a.ticks, isNum)
+  if (a.stepLog !== undefined) a.stepLog = listOf(a.stepLog, x => isBag(x) && isNum(x.n) && isText(x.note) && isNum(x.at))
+  if (a.calls !== undefined) a.calls = listOf(a.calls, x => isBag(x) && isText(x.s))
+  return a as unknown as AgentRun
+}
+
+const safeRows = (v: unknown): AgentRun[] => listOf<Bag>(v, a => isBag(a) && isText(a.id)).map(safeRow)
+
+const safePanel = (v: unknown): Panel => {
+  const o: Bag = isBag(v) ? v : {}
+  const p: Bag = { ...o, isDoneCollapsed: o.isDoneCollapsed === true, autoOpenedFor: safeText(o.autoOpenedFor), openIds: listOf(o.openIds, isText) }
+  keepIf(p, x => x === 'detail' || x === 'grouped', ['view'])
+  return p as unknown as Panel
+}
+
+const safeLimits = (v: unknown): Limit[] => listOf<Limit>(v, l => isBag(l) && isText(l.kind) && isNum(l.percentUsed))
+
+const readFlow = async ($: EngineInterface): Promise<Flow | null> => safeFlow(await read($, flow))
+const readRows = async ($: EngineInterface): Promise<AgentRun[]> => safeRows(await read($, agents))
+const readPanel = async ($: EngineInterface): Promise<Panel> => safePanel(await read($, panel))
+const readLimits = async ($: EngineInterface): Promise<Limit[]> => safeLimits(await read($, limits))
+const updateFlow = ($: EngineInterface, fn: (f: Flow | null) => Flow | null) => update($, flow, v => fn(safeFlow(v)))
+const updateRows = ($: EngineInterface, fn: (list: AgentRun[]) => AgentRun[]) => update($, agents, v => fn(safeRows(v)))
+const updatePanel = ($: EngineInterface, fn: (p: Panel) => Panel) => update($, panel, v => fn(safePanel(v)))
+
+// ---------------------------------------------------------------------------
 // Language: the `language` option, else Claude Code's `language` setting, else the
 // process locale; English when nothing says Hebrew or Russian.
 
@@ -147,7 +232,7 @@ const STRINGS = {
     returnedWord: 'returned',
     ranAs: 'ran as',
     plannedAs: 'planned',
-    mainModel: 'main model, none passed',
+    mainModel: 'main model',
     briefWord: 'Brief',
     answerWord: 'Answer',
     capWord: 'cap',
@@ -231,7 +316,7 @@ const STRINGS = {
     returnedWord: 'возвращена',
     ranAs: 'запущен как',
     plannedAs: 'план',
-    mainModel: 'основная модель, не передана',
+    mainModel: 'осн. модель',
     briefWord: 'Задание',
     answerWord: 'Ответ',
     capWord: 'порог',
@@ -315,7 +400,7 @@ const STRINGS = {
     returnedWord: 'הוחזרה',
     ranAs: 'רץ כ־',
     plannedAs: 'תוכנן',
-    mainModel: 'המודל הראשי, לא הועבר מודל',
+    mainModel: 'מודל ראשי',
     briefWord: 'משימה',
     answerWord: 'תשובה',
     capWord: 'תקרה',
@@ -360,8 +445,8 @@ export const agentsWord = (n: number): string => {
   return n === 1 ? s.agentOne : s.agentsCount
 }
 
-const isRussian = (v: unknown): boolean => typeof v === 'string' && /^(ru|russian|рус)/i.test(v.trim())
-const isHebrew = (v: unknown): boolean => typeof v === 'string' && /^(he|iw|hebrew|עברית)/i.test(v.trim())
+const isRussian = (v: unknown): boolean => typeof v === 'string' && /^(?:(?:ru|rus)(?![a-z])|russian|рус)/i.test(v.trim())
+const isHebrew = (v: unknown): boolean => typeof v === 'string' && /^(?:(?:he|heb|iw)(?![a-z])|hebrew|עברית)/i.test(v.trim())
 const langOf = (v: unknown): Lang => (isHebrew(v) ? 'he' : isRussian(v) ? 'ru' : 'en')
 
 async function detectLang($: EngineInterface, option: unknown): Promise<Lang> {
@@ -375,6 +460,9 @@ async function detectLang($: EngineInterface, option: unknown): Promise<Lang> {
   const locale = (await $.env.get('LC_ALL')) || (await $.env.get('LC_MESSAGES')) || (await $.env.get('LANG'))
   return langOf(locale)
 }
+
+// "1 running", "9 running": Russian's verb is plural for every count but 1, 21, 31...
+const runningWord = (n: number): string => (lang === 'ru' && !(n % 10 === 1 && n % 100 !== 11) ? 'работают' : tr().isRunning)
 
 // The name a flow has until the orchestrator names the job; it is never shown.
 const DEFAULT_TITLE = 'duo-flow'
@@ -399,6 +487,34 @@ const blank = (): Flow => ({
 
 const isNewFlow = (prev: Flow | null, input: ProgressInput): boolean =>
   !prev || prev.isFinished || (input.title !== undefined && clip(input.title.trim(), MAX_TITLE) !== prev.title)
+
+// The tool's schema is advice: a field of the wrong type is read as left out.
+const cleanInput = (raw: Bag): ProgressInput => {
+  const num = (v: unknown): number | undefined => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : Number.NaN
+    return Number.isFinite(n) ? n : undefined
+  }
+  const tasks = Array.isArray(raw.tasks)
+    ? raw.tasks
+        .filter((t): t is Bag => isBag(t) && isText(t.title))
+        .map(t => ({
+          title: t.title as string,
+          ...(isText(t.tier) ? { tier: t.tier } : {}),
+          ...(Array.isArray(t.after) ? { after: t.after as number[] } : {}),
+          ...(isText(t.why) ? { why: t.why } : {}),
+          ...(typeof t.accepted === 'boolean' ? { accepted: t.accepted } : {}),
+        }))
+    : undefined
+  return {
+    title: isText(raw.title) ? raw.title : undefined,
+    total: num(raw.total),
+    done: num(raw.done),
+    phase: raw.phase as Phase | undefined,
+    finished: raw.finished === true || raw.finished === 'true',
+    note: isText(raw.note) ? raw.note : undefined,
+    tasks,
+  }
+}
 
 // Only a known tier is kept: the name is later a key into the tier tables.
 const tierName = (v: string): string => {
@@ -716,8 +832,9 @@ const plannedModel = (a: AgentRun): string => {
   return sameModel && (!a.effort || a.effort === plan[1]) ? '' : tierModel(tier)
 }
 
-// "main model, none passed · " before the model of a run that was given no model and runs on the main session's; else ''.
-const mainMark = (a: AgentRun): string => (a.mainModel ? `${tr().mainModel} · ` : '')
+// " · main model" after the model of a run that was given no model and runs on the main session's; else ''. The model
+// comes first, so a line cut short loses the mark before the name.
+const mainMark = (a: AgentRun): string => (a.mainModel ? ` · ${tr().mainModel}` : '')
 // Dropped for good once the run reports another model: it does not come back if the run returns to the main one.
 const keptMain = (main: string | undefined, model: string): string | undefined => (main && modelName(model) === modelName(main) ? main : undefined)
 
@@ -795,18 +912,12 @@ const hasNoStepTool = (type: string): boolean => typeof type === 'string' && /^d
 // The host names a run by `agentId`; when it gave none at spawn the row's own id (the tool_use_id) stands in for it.
 const isRun = (a: AgentRun, agentId: string): boolean => a.agentId === agentId || a.id === agentId
 // A worker that ended with reason 'answer' but an empty answer: done, yet it reported nothing. Kept beside AgentRun, not in its type.
-type RunFlags = AgentRun & { noReport?: boolean; limited?: boolean; stopped?: boolean }
+type RunFlags = AgentRun & { noReport?: boolean; limited?: boolean; stopped?: boolean; apiError?: string; adopted?: boolean; staleStop?: boolean }
 export const hasNoReport = (a: AgentRun): boolean => a.status === 'done' && (a as RunFlags).noReport === true
 // A run that stopped because the subscription limit was reached: it is `failed` for the engine, but not a fault of the agent.
 export const isLimited = (a: AgentRun): boolean => a.status === 'failed' && (a as RunFlags).limited === true
 // A run the user interrupted: `failed` for the engine, but not a fault of the agent, and nothing to retry on its own.
 export const isStopped = (a: AgentRun): boolean => a.status === 'failed' && (a as RunFlags).stopped === true
-// What names a usage limit in the host's own wording. Plain "limit" is not enough: a turn, context or output limit, a disk
-// quota or a line number is a fault of the run, not of the subscription. A reset time counts only beside a usage or limit word.
-const HOST_LIMIT =
-  /usage[\s_-]?limit|(?:hit|reached)\s+(?:your|the)\s+(?:usage|rate|session|weekly|daily|plan|5-hour|five-hour)\s+limit|you(?:(?:'|\u2019)ve|\s+have)\s+(?:hit|reached)\s+your\s+limit|(?:usage|plan|session|weekly)\s+limit\s+reached|limit\s+reached.{0,40}(?:usage|plan|resets?)|\b(?:usage|limit)\b.{0,40}\bresets?\s+(?:at|in)\b/i
-// The API's own words for a rate limit: trusted in the stop reason and the error, but a tool's message may quote them (a fetch hitting a rate limit).
-const API_LIMIT = /rate[\s_-]?limit|too many requests/i
 // Windows named for one model family ("seven_day_opus", an assumed name: nothing in this repo or its types lists the host's kinds) only
 // explain the errors of that family's agents. Any other kind, and a run whose model is not known, takes any full window. The scale is
 // 0-100, as the usage tool and every reading here has it.
@@ -819,18 +930,17 @@ const isFull = (l: Limit, nowMs: number, model: string): boolean => {
   const only = MODEL_KIND.exec(l.kind)?.[1]
   return !only || !model || new RegExp(only === 'fable' || only === 'mythos' ? 'fable|mythos' : only).test(model.toLowerCase())
 }
-// A turn that did not end with an answer: stopped by a limit when the host's own words (reason, error text; never the
-// answer, which is the agent's prose) name a usage limit, or when it stopped on a bare error while a window is full.
-// `nowMs` (0: not known, so no window counts as reset) and the agent's `model` are for the full-window check.
-export const endedByLimit = (e: Record<string, unknown>, lim: readonly Limit[], nowMs = 0, model = ''): boolean => {
-  const err = e.error
-  const errText = typeof err === 'object' && err ? (err as { message?: unknown }).message : err
-  const errors = [e.stopReason, e.message, e.errorMessage, errText]
-  const text = (w: unknown): w is string => typeof w === 'string' && w.trim() !== ''
-  const says = (w: unknown, re: RegExp): boolean => typeof w === 'string' && re.test(w)
-  if ([e.reason, e.stopReason, errText].some(w => says(w, HOST_LIMIT) || says(w, API_LIMIT)) || [e.message, e.errorMessage].some(w => says(w, HOST_LIMIT))) return true
-  return e.reason === 'error' && !errors.some(text) && lim.some(l => isFull(l, nowMs, model))
+// Whether a run stopped at a usage limit. `turn.complete` says only that an API error ended the turn (`reason: 'error'`);
+// the kind of error is the one `classic.StopFailure` named (`apiError`). When none was named, or it is 'unknown', a full
+// window explains the error. `nowMs` (0: not known, so no window counts as reset) and the agent's `model` are for that check.
+export const endedByLimit = (e: { reason?: string; isAborted?: boolean }, lim: readonly Limit[], nowMs = 0, model = '', apiError?: string): boolean => {
+  if (e.reason !== 'error' || e.isAborted) return false
+  if (apiError && apiError !== 'unknown') return apiError === 'rate_limit'
+  return lim.some(l => isFull(l, nowMs, model))
 }
+// A leg that failed before its API error was named may still get that report after the agent went on: the next one
+// to reach the running row is then the old one's.
+const awaitsStop = (a: RunFlags): true | undefined => (a.status === 'failed' && !a.stopped && !a.apiError) || undefined
 // The original flow's workers are `duo-flow-<tier>` (formerly `savvy-<tier>`); duo's own are `duo-<tier>`.
 const flowTier = (bare: string): string | null => (bare.startsWith('duo-flow-') ? bare.slice(9) : bare.startsWith('savvy-') ? bare.slice(6) : null)
 const tierOf = (type: string): string => {
@@ -1614,7 +1724,7 @@ export const detailLines = (a: AgentRun, at: number): string[] => {
   const tier = tierOf(a.type)
   const state = a.status === 'running' ? s.isRunning : isLimited(a) ? s.limitWord : isStopped(a) ? s.stoppedWord : a.status === 'failed' ? s.failed : s.isFinished
   const lines = [
-    `${s.model}: ${mainMark(a)}${plannedModel(a) ? `${s.ranAs} ` : ''}${cardModel(a)}${a.model ? ` (${a.model})` : ''}${plannedModel(a) ? ` · ${s.plannedAs} ${plannedModel(a)}` : ''}`,
+    `${s.model}: ${plannedModel(a) ? `${s.ranAs} ` : ''}${cardModel(a)}${mainMark(a)}${a.model ? ` (${a.model})` : ''}${plannedModel(a) ? ` · ${s.plannedAs} ${plannedModel(a)}` : ''}`,
     `${s.agentType}: ${a.type}${tier === 'other' ? '' : ` · ${tierWord(tier)}`}`,
     `${s.task}: ${a.description || a.type}`,
     `${s.status}: ${state}${hasNoReport(a) ? ` · ${s.noReport}` : ''}${a.round > 1 ? ` · ${s.round} ${a.round}` : ''}${isStalled(a, at) ? ` · ${s.stalled} ${fmtTime(at - (a.lastAt ?? a.startedAt))}` : ''}`,
@@ -1863,7 +1973,7 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number): { sourc
             : silent ? `${s.noReport} · ${fmtTime(elapsed(a, at))}` : fmtTime(elapsed(a, at))
     const sub = `${roundTag}${subBody}`
     // Which model does the task: the one that ran it, or the one it is planned for, with its effort ("Sonnet 5.5 · low").
-    const modelText = a ? `${mainMark(a)}${plannedModel(a) ? `${s.ranAs} ` : ''}${cardModel(a)}` : tierModel(tier)
+    const modelText = a ? `${plannedModel(a) ? `${s.ranAs} ` : ''}${cardModel(a)}${mainMark(a)}` : tierModel(tier)
     // The pulse, on the model line: calls in the last five minutes, a bar per half minute; a flat line says nothing is happening.
     const pulseOn = !!a && a.status === 'running' && !compact
     const spark = (() => {
@@ -1878,11 +1988,14 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number): { sourc
       return `<g><title>${xml(s.pulse)}</title><path class="k" d="${off.join('')}"/><path fill="${edge}" d="${on.join('')}"/></g>`
     })()
     // The compact card has no model line: its model and effort ride at the end of the status line, which gives way to them.
-    const subTail = compact && a ? shortModel(a) : ''
+    // The main-model mark follows it where the whole of both fits; on a narrower card the hover text carries it.
     const subRoom = Math.max(30, cw - 50)
+    const marked = compact && a ? `${shortModel(a)}${mainMark(a)}` : ''
+    const subTail = !compact || !a ? '' : textWidth(marked, 11.5) <= subRoom ? marked : shortModel(a)
     const tailRoom = subRoom - textWidth(` · ${subTail}`, 11.5)
     const subShown = !subTail ? fitText(sub, 11.5, subRoom) : sub && tailRoom >= 24 ? `${fitText(sub, 11.5, tailRoom)} · ${subTail}` : subTail
-    const subSvg = T(W, 'm', to.x + 44, to.y + (compact ? 33 : two ? 48 : 35), 11.5, 400, subShown, 'start')
+    const subText = T(W, 'm', to.x + 44, to.y + (compact ? 33 : two ? 48 : 35), 11.5, 400, subShown, 'start')
+    const subSvg = compact && a?.mainModel ? `<g><title>${xml(`${cardModel(a)}${mainMark(a)}`)}</title>${subText}</g>` : subText
     const model = compact ? '' : T(W, 'm', to.x + 44, to.y + (two ? 64 : 51), 11.5, 500, fitText(modelText, 11.5, Math.max(30, cw - 50 - (pulseOn ? 62 : 0))), 'start')
     const why = !compact && whyOf(r) ? T(W, 'm', to.x + 44, to.y + (two ? 77 : 64), 10.5, 400, fitText(whyOf(r), 10.5, Math.max(30, cw - 50)), 'start') : ''
     // A card that may be looping gets an amber mark under its crab; the words are in its hover text.
@@ -1972,6 +2085,9 @@ const countsText = (g: { done: number; running: number; failed: number; limited?
   return [g.done ? `${g.done} ${s.doneN}` : '', g.running ? `${g.running} ${s.isRunning}` : '', g.failed ? `${g.failed} ${s.failedN}` : '', g.limited ? `${g.limited} ${s.limitWord}` : '', g.stopped ? `${g.stopped} ${s.stoppedWord}` : '', g.fails ? `${g.fails} FAIL` : ''].filter(Boolean).join(' · ') || `0 ${s.doneN}`
 }
 
+// The least width the status header leaves its title.
+const TITLE_MIN = 60
+
 // Your usage as two small meters, each named: "5h ▮▮▯▯ 45% ↻ 27m    7d ▮▯▯▯ 40%". The bar fills with the share used
 // and turns amber from 80% and red from 95%, where duo's guard acts; the reset time belongs to the 5-hour window. Empty off a subscription.
 const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source: string; width: number } => {
@@ -1984,20 +2100,32 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
     return [{ short, pct: Math.max(0, Math.min(100, Math.round(l.percentUsed))), raw: l.percentUsed, reset }]
   })
   if (!items.length) return { source: '', width: 0 }
-  const BAR = 34
-  const placed = []
-  let x = 0
-  for (const [k, it] of items.entries()) {
-    if (k) x += 16
-    const pctText = `${it.pct}%`
-    const labelW = textWidth(it.short, 11.5)
-    const pctW = textWidth(pctText, 11.5)
-    // From 80% a small pill says the window is at its cap: duo's guard is acting.
-    const capW = it.raw >= LIMIT_WARN_PCT ? Math.ceil(textWidth(tr().capWord, 9.5)) + 10 : 0
-    const capX = x + labelW + 5 + BAR + 5 + pctW + 5
-    placed.push({ ...it, pctText, capW, capX, x, barX: x + labelW + 5, pctX: x + labelW + 5 + BAR + 5, resetX: x + labelW + 5 + BAR + 5 + pctW + (capW ? 5 + capW : 0) + 10 })
-    x = (it.reset ? placed[placed.length - 1].resetX + textWidth(it.reset, 11) : placed[placed.length - 1].pctX + pctW + (capW ? 5 + capW : 0))
+  // The meters leave the title its minimum room. On a narrow pane they give up the reset time, then the cap pill (the
+  // colour still says it), then most of the bar.
+  const room = W - GP * 2 - TITLE_MIN - 12
+  const place = (BAR: number, withReset: boolean, withCap: boolean) => {
+    const placed = []
+    let x = 0
+    for (const [k, it] of items.entries()) {
+      if (k) x += 16
+      const pctText = `${it.pct}%`
+      const labelW = textWidth(it.short, 11.5)
+      const pctW = textWidth(pctText, 11.5)
+      // From 80% a small pill says the window is at its cap: duo's guard is acting.
+      const capW = withCap && it.raw >= LIMIT_WARN_PCT ? Math.ceil(textWidth(tr().capWord, 9.5)) + 10 : 0
+      const capX = x + labelW + 5 + BAR + 5 + pctW + 5
+      const reset = withReset ? it.reset : ''
+      const at = { ...it, reset, pctText, capW, capX, x, barX: x + labelW + 5, pctX: x + labelW + 5 + BAR + 5, resetX: x + labelW + 5 + BAR + 5 + pctW + (capW ? 5 + capW : 0) + 10 }
+      placed.push(at)
+      x = reset ? at.resetX + textWidth(reset, 11) : at.pctX + pctW + (capW ? 5 + capW : 0)
+    }
+    return { BAR, placed, x }
   }
+  let fit = place(34, true, true)
+  if (fit.x > room) fit = place(34, false, true)
+  if (fit.x > room) fit = place(34, false, false)
+  if (fit.x > room) fit = place(16, false, false)
+  const { BAR, placed, x } = fit
   const x0 = W - GP - x
   const out = placed.map(it => {
     const color = it.raw >= LIMIT_HIGH_PCT ? C_FAIL : it.raw >= LIMIT_WARN_PCT ? C_CHECK : C_DONE
@@ -2027,7 +2155,7 @@ export const statusSvg = (
   const meters = limitMeters(W, lim, nowMs)
   const cost = `≈${fmtCost(t.cost)}`
   const rightW = meters.width || textWidth(cost, 12)
-  const sub = [`${tl.finished}/${total} ${s.doneN}`, tl.running ? `${tl.running} ${s.isRunning}` : '', tl.failed ? `${tl.failed} ${s.failedN}` : '', tl.limited ? `${tl.limited} ${s.limitWord}` : '', tl.stopped ? `${tl.stopped} ${s.stoppedWord}` : '', list.length ? fmtSpan(t.time) : '', runUse].filter(Boolean).join(' · ')
+  const sub = [`${tl.finished}/${total} ${s.doneN}`, tl.running ? `${tl.running} ${runningWord(tl.running)}` : '', tl.failed ? `${tl.failed} ${s.failedN}` : '', tl.limited ? `${tl.limited} ${s.limitWord}` : '', tl.stopped ? `${tl.stopped} ${s.stoppedWord}` : '', list.length ? fmtSpan(t.time) : '', runUse].filter(Boolean).join(' · ')
   // The orchestrator's note takes a line under the title.
   const d = note ? 16 : 0
   const height = 60 + d
@@ -2041,7 +2169,7 @@ export const statusSvg = (
       W,
       height,
       `${lt?.tip ? `<title>${xml(lt.tip)}</title>` : ''}${meters.width ? meters.source : T(W, 's', W - GP, 21, 12, 400, cost, 'end', ' font-variant-numeric="tabular-nums"')}
-${T(W, 't', GP, 22, 16, 700, fitText(title || s.pane, 16, Math.max(60, wide - rightW - 12)), 'start')}
+${T(W, 't', GP, 22, 16, 700, fitText(title || s.pane, 16, Math.max(TITLE_MIN, wide - rightW - 12)), 'start')}
 ${note ? T(W, 'm', GP, 40, 12, 400, fitText(note, 12, wide), 'start') : ''}${T(W, 'm', GP, 42 + d, 12, 400, fitText(sub, 12, wide), 'start')}
 <rect class="k" x="${GP}" y="${48 + d}" width="${wide}" height="6" rx="3"/>${seg(0, wd, C_DONE)}${seg(wd, wr, C_RUN)}${seg(wd + wr, wf, C_FAIL)}${seg(wd + wr + wf, wl, C_CHECK)}`,
     ),
@@ -2074,9 +2202,9 @@ async function togglePane($: EngineInterface): Promise<boolean> {
 }
 
 async function autoOpen($: EngineInterface, key: string): Promise<void> {
-  const p = await read($, panel)
+  const p = await readPanel($)
   if (p.autoOpenedFor === key) return
-  await update($, panel, prev => ({ ...prev, autoOpenedFor: key }))
+  await updatePanel($, prev => ({ ...prev, autoOpenedFor: key }))
   void $.ui.open({ id: PANE, title: tr().pane })
 }
 
@@ -2095,7 +2223,7 @@ async function projectName($: EngineInterface): Promise<string> {
 // longer than the next response).
 async function freshLimits($: EngineInterface): Promise<Limit[]> {
   const reading = await currentLimits($)
-  return reading.length ? reading : read($, limits)
+  return reading.length ? reading : readLimits($)
 }
 
 async function currentLimits($: EngineInterface): Promise<Limit[]> {
@@ -2103,7 +2231,7 @@ async function currentLimits($: EngineInterface): Promise<Limit[]> {
     const u = await $.session.usage()
     return u.rateLimits.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt }))
   } catch {
-    return read($, limits)
+    return readLimits($)
   }
 }
 
@@ -2153,8 +2281,8 @@ export const receiptMarkdown = (r: Receipt): string => {
 }
 
 async function currentReceipt($: EngineInterface): Promise<Receipt | null> {
-  const f = await read($, flow)
-  const list = await read($, agents)
+  const f = await readFlow($)
+  const list = await readRows($)
   const mine = inRun(f, list)
   if (!mine.length) return null
   const used = runSentence(runDelta(await read($, runBase), await currentLimits($))).replace(/\.$/, '')
@@ -2177,12 +2305,12 @@ async function persistReceipt($: EngineInterface): Promise<void> {
 // The panel's own flow for agents started outside a duo flow, so the bar above the prompt follows
 // them: it counts the agents spawned since it began, and finishes when none runs.
 async function syncImplicit($: EngineInterface): Promise<void> {
-  const f = await read($, flow)
+  const f = await readFlow($)
   if (!f?.isImplicit) return
   // The counts come from the rows. Several agents may start in one tick and each writes after its own awaits, so a write
   // can be stale by the time it lands: read again after it and write again until what was written matches the rows.
   const count = async () => {
-    const mine = inRun(await read($, flow), await read($, agents))
+    const mine = inRun(await readFlow($), await readRows($))
     const running = mine.filter(a => a.status === 'running').length
     return { total: mine.length, done: mine.length - running, running, isFinished: running === 0 && mine.length > 0 }
   }
@@ -2192,7 +2320,7 @@ async function syncImplicit($: EngineInterface): Promise<void> {
   let justFinished = false
   for (let i = 0; i < 4; i++) {
     const v = seen
-    await update($, flow, p => {
+    await updateFlow($, p => {
       if (!p?.isImplicit) return p
       if (v.isFinished && !p.isFinished) justFinished = true
       return { ...p, ...v, phase: v.isFinished ? 'close' : 'delegate' }
@@ -2208,12 +2336,90 @@ async function syncImplicit($: EngineInterface): Promise<void> {
 
 // Decides the body of the panel after agents start or end (state may not be written while drawing).
 async function syncView($: EngineInterface): Promise<void> {
-  const f = await read($, flow)
-  const n = inRun(f, await read($, agents)).length
-  await update($, panel, p => {
+  const f = await readFlow($)
+  const n = inRun(f, await readRows($)).length
+  await updatePanel($, p => {
     const v = nextView(p.view, n)
     return v === p.view ? p : { ...p, view: v }
   })
+}
+
+// An agent in one of these states still has a loop to report from; `idle` is a teammate between turns.
+const ALIVE: ReadonlySet<string> = new Set(['pending', 'running', 'waiting', 'idle'])
+
+// A row left "running" by an agent that is gone, closed as stopped at its last sign of life.
+const asGone = (a: AgentRun): RunFlags => ({ ...a, status: 'failed', stopped: true, endedAt: a.lastAt ?? a.startedAt, inFlight: 0, busy: false })
+
+// A row started with no agentId is known to the host only by its type and task.
+const isListed = (a: AgentRun, i: { id: string; teammateId?: string; type?: string; description?: string }): boolean =>
+  isRun(a, i.id) || (!!i.teammateId && isRun(a, i.teammateId)) || (!a.agentId && i.type === a.type && norm(i.description ?? '') === norm(a.description))
+
+// Closes the rows still "running" whose agent is gone (a resumed or ended session, a crash), as stopped at their last
+// sign of life. After a hot reload, a /clear or a resume the host is asked which agents live on, and when it cannot say
+// nothing is closed; at an exit (`isExit`) none lives on.
+async function closeStale($: EngineInterface, isExit: boolean): Promise<void> {
+  // Taken before the host is asked: a row added meanwhile is not judged by an older list.
+  const open = new Set((await readRows($)).filter(a => a.status === 'running').map(a => a.id))
+  if (!open.size) return
+  const alive = isExit ? [] : (await $.agent.list()).filter(i => ALIVE.has(i.status))
+  await updateRows($, list =>
+    list.map((a): RunFlags => {
+      if (a.status !== 'running' || !open.has(a.id) || alive.some(i => isListed(a, i))) return a
+      return asGone(a)
+    }),
+  )
+  await syncImplicit($)
+  await syncView($)
+}
+
+// A workflow's retry of a stalled agent runs under a new id and raises no `agent.spawn`. Its first model request is the
+// sign of it: the host's agent list names its type and task. A running row of the same two with no agentId is this very
+// agent. Else a twin that stalled or is gone from the list is closed and this is the task's next round, as it is after an
+// ended twin; beside a healthy running twin it is a parallel agent of the same round. An unknown agent with no twin is
+// left out. True when the rows changed.
+async function adoptRetry($: EngineInterface, agentId: string, model: string, at: number): Promise<boolean> {
+  if ((await readRows($)).some(a => isRun(a, agentId))) return false
+  const agents = await $.agent.list().catch(() => [])
+  const info = agents.find(i => i.id === agentId)
+  const key = norm(info?.description ?? '')
+  if (!info || !key) return false
+  let changed = false
+  await updateRows($, list => {
+    changed = false
+    if (list.some(a => isRun(a, agentId))) return list
+    const twins = list.filter(a => a.type === info.type && norm(a.description) === key)
+    const unbound = twins.find(a => a.status === 'running' && !a.agentId)
+    const last = twins[twins.length - 1]
+    if (!last) return list
+    changed = true
+    if (unbound) return list.map(a => (a === unbound ? { ...a, id: agentId, agentId } : a))
+    const running = twins.filter(a => a.status === 'running')
+    const dead = running.filter(a => isStalled(a, at) || !agents.some(i => ALIVE.has(i.status) && isListed(a, i)))
+    const retried = dead[dead.length - 1]
+    const healthy = running[running.length - 1]
+    const twin = retried ?? healthy ?? last
+    const run: RunFlags = {
+      id: agentId,
+      agentId,
+      type: info.type,
+      description: info.description,
+      model,
+      status: 'running',
+      startedAt: at,
+      contextTokens: 0,
+      contextMax: windowOf(model),
+      tokens: 0,
+      costUsd: 0,
+      steps: 0,
+      round: !retried && healthy ? twin.round : twin.round + 1,
+      lastAt: at,
+      adopted: true,
+      ...(twin.why ? { why: twin.why } : {}),
+      ...(twin.prompt ? { prompt: twin.prompt } : {}),
+    }
+    return capRows([...list.map(a => (dead.includes(a) ? asGone(a) : a)), run])
+  })
+  return changed
 }
 
 // The agents of the current run: all of them, but for a flow with a start mark (an implicit one, or a plan that has not come yet) only those since it began.
@@ -2221,26 +2427,26 @@ export const inRun = (f: Flow | null, list: AgentRun[]): AgentRun[] => (f?.since
 
 // No duo flow is running and an agent started anyway: the bar follows these agents too, from `before`.
 async function ensureImplicit($: EngineInterface, at: number): Promise<void> {
-  const prev = await read($, flow)
+  const prev = await readFlow($)
   // A duo flow in progress, or an implicit one still running, is left as it is.
   if (prev && !prev.isFinished) {
     // An agent that began before the flow's mark (a clock read before another agent's write) is still part of it.
-    await update($, flow, p => (p?.isImplicit && p.since !== undefined && at < p.since ? { ...p, since: at } : p))
+    await updateFlow($, p => (p?.isImplicit && p.since !== undefined && at < p.since ? { ...p, since: at } : p))
     return
   }
   // An agent that follows within a few minutes of the last one is the same job: the window reopens.
   if (prev?.isImplicit) {
-    const mine = (await read($, agents)).filter(a => a.startedAt >= (prev.since ?? 0))
+    const mine = (await readRows($)).filter(a => a.startedAt >= (prev.since ?? 0))
     const lastEnd = Math.max(0, ...mine.map(a => a.endedAt ?? 0))
     if (at - lastEnd < SAME_JOB_MS) {
-      await update($, flow, p => (p?.isImplicit ? { ...p, isFinished: false, phase: 'delegate' } : p))
+      await updateFlow($, p => (p?.isImplicit ? { ...p, isFinished: false, phase: 'delegate' } : p))
       return
     }
   }
   const base = baseOf(await currentLimits($))
   // Agents started in the same tick all get here: the first one's flow stays, with the earliest start.
   let created = false
-  await update($, flow, p => {
+  await updateFlow($, p => {
     if (p && !p.isFinished) return p.isImplicit && p.since !== undefined && at < p.since ? { ...p, since: at } : p
     created = true
     return { ...blank(), title: 'Agents', phase: 'delegate', isImplicit: true, since: at }
@@ -2252,11 +2458,12 @@ async function ensureImplicit($: EngineInterface, at: number): Promise<void> {
 // (the first agent of the chain of agents that follow each other closely) and the usage then, so the plan that follows
 // counts what ran before it. A later job (a long pause since the last agent ended) begins here instead.
 async function markFirstSpawn($: EngineInterface, at: number, id: string): Promise<void> {
-  const f = await read($, flow)
+  const f = await readFlow($)
   if (!f || f.isFinished || f.isImplicit || f.title !== DEFAULT_TITLE || f.tasks.length) return
-  const closed = await read($, closedAt)
+  const stored = await read($, closedAt)
+  const closed = typeof stored === 'number' && Number.isFinite(stored) ? stored : null
   // A finished job's agents are never adopted by the next one.
-  const others = (await read($, agents))
+  const others = (await readRows($))
     .filter(a => a.id !== id && (closed === null || a.startedAt > closed))
     .sort((x, y) => y.startedAt - x.startedAt)
   const idleSince = (a: AgentRun): number => (a.status === 'running' ? Infinity : (a.endedAt ?? a.startedAt))
@@ -2275,7 +2482,7 @@ async function markFirstSpawn($: EngineInterface, at: number, id: string): Promi
     const base = baseOf(await currentLimits($))
     await update($, runBase, () => base)
   }
-  await update($, flow, p => (p && !p.isImplicit && !p.isFinished && p.title === DEFAULT_TITLE && !p.tasks.length ? { ...p, since } : p))
+  await updateFlow($, p => (p && !p.isImplicit && !p.isFinished && p.title === DEFAULT_TITLE && !p.tasks.length ? { ...p, since } : p))
 }
 
 // The task a run was planned as: its title exactly, else one that starts the other (the orchestrator shortened or lengthened the
@@ -2305,6 +2512,29 @@ const planlessSince = (prev: Flow | null, list: readonly AgentRun[], at: number)
   return mine.some(a => a.status === 'running') || at - lastEnd < SAME_JOB_MS ? since : null
 }
 
+// A resumed agent goes on in its own row: steps, tokens, cost, files and round stay, the way the last leg ended goes.
+// It keeps its start while it is still the same job; in a new one it starts now, or the new job would not count it.
+const continued = (prior: RunFlags, run: AgentRun, f: Flow | null, at: number): AgentRun => {
+  const sameJob =
+    !!f && prior.startedAt >= (f.since ?? 0) && (!f.isFinished || (!!f.isImplicit && at - (prior.endedAt ?? prior.startedAt) < SAME_JOB_MS))
+  const { endedAt: _end, noReport: _n, limited: _l, stopped: _s, apiError: _e, staleStop: _t, adopted: _a, verdict: _v, result: _r, answer: _w, inFlight: _i, busy: _b, action: _c, ...kept } = prior
+  const mainModel = keptMain(prior.mainModel, run.model)
+  return {
+    ...kept,
+    ...({ staleStop: awaitsStop(prior) } as Partial<RunFlags>),
+    type: run.type || prior.type,
+    description: prior.description || run.description,
+    model: run.model,
+    contextMax: run.contextMax,
+    mainModel,
+    status: 'running',
+    startedAt: sameJob ? prior.startedAt : at,
+    lastAt: at,
+    why: run.why ?? prior.why,
+    prompt: prior.prompt ?? run.prompt,
+  }
+}
+
 // Over MAX_ROWS the oldest finished rows go first; a running agent is never dropped.
 const MAX_ROWS = 200
 export const capRows = (list: AgentRun[]): AgentRun[] => {
@@ -2326,6 +2556,9 @@ export const register: Register = (on, options) => {
       await update($, limits, () => u.rateLimits.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt })))
     } catch {}
     lang = await detectLang($, options.language)
+    try {
+      await closeStale($, false)
+    } catch {}
     await $.tool.register({
       name: 'progress',
       description:
@@ -2412,7 +2645,7 @@ export const register: Register = (on, options) => {
       isTicking = true
       $.clock.every(1000, () => {
         void (async () => {
-          const list = await read($, agents)
+          const list = await readRows($)
           if (!list.some(a => a.status === 'running')) return
           const at = await $.clock.now()
           await update($, now, () => at)
@@ -2420,6 +2653,32 @@ export const register: Register = (on, options) => {
       })
     }
     return started
+  })
+
+  on('session.end', async ($, e, next) => {
+    try {
+      await closeStale($, e.reason !== 'clear' && e.reason !== 'resume')
+    } catch {}
+    return next(e)
+  })
+
+  // The only word of what kind of API error ended a subagent's turn. It may come before or after that `turn.complete`.
+  on('classic.StopFailure', async ($, e, next) => {
+    const agentId = e.agent_id
+    if (agentId) {
+      try {
+        const kind: string = e.error
+        await updateRows($, list =>
+          list.map((a): RunFlags => {
+            if (!isRun(a, agentId)) return a
+            if (a.status === 'running' && (a as RunFlags).staleStop) return { ...a, staleStop: undefined } as RunFlags
+            const late = a.status === 'failed' && !isStopped(a) && kind !== 'unknown'
+            return { ...a, apiError: kind, ...(late ? { limited: kind === 'rate_limit' || undefined } : {}) } as RunFlags
+          }),
+        )
+      } catch {}
+    }
+    return next(e)
   })
 
   on('command.run', { command: 'agents-info' }, async ($, e) => {
@@ -2438,21 +2697,21 @@ export const register: Register = (on, options) => {
     // The flow is the main session's: a call from a worker's loop carries its agentId
     // and changes nothing, or any subagent could rename, finish or reset the flow.
     if (e.agentId) return { result: 'ignored: only the main session reports the flow' }
-    const input = e as unknown as ProgressInput
-    const prev = await read($, flow)
+    const input = cleanInput(e as unknown as Bag)
+    const prev = await readFlow($)
     // A closed job stays closed: a bare call (a late `done`, a second `finished`, even one that repeats the title) must not blank it or reset the usage baseline.
     if (prev?.isFinished && !input.tasks?.length && (input.title === undefined || clip(input.title.trim(), MAX_TITLE) === prev.title)) return { result: `ok: ${label(prev)}` }
     if (isNewFlow(prev, input) && input.title !== undefined) {
       // A new flow starts with a clean list; agents still running stay. A plan that follows agents that ran without one
       // (an Explore, an advisor) is the same job: those agents stay, finished or not, and the usage baseline stays at their start.
-      const since = prev?.since === undefined ? null : planlessSince(prev, await read($, agents), await $.clock.now())
-      await update($, agents, list => list.filter(a => a.status === 'running' || (since !== null && a.startedAt >= since)))
+      const since = prev?.since === undefined ? null : planlessSince(prev, await readRows($), await $.clock.now())
+      await updateRows($, list => list.filter(a => a.status === 'running' || (since !== null && a.startedAt >= since)))
       if (since === null || (await read($, runBase)) === null) {
         const base = baseOf(await currentLimits($))
         await update($, runBase, () => base)
       }
     }
-    const next = await update($, flow, p => merge(p, input))
+    const next = await updateFlow($, p => merge(p, input))
     // The band above the prompt read `flow` while it was empty and drew nothing; ask for a redraw so it
     // appears with the plan, not after the next message.
     try {
@@ -2497,7 +2756,7 @@ export const register: Register = (on, options) => {
         const tool = String(input.tool ?? '')
         const at = await $.clock.now()
         const path = EDIT_TOOLS.has(tool) && typeof input.file_path === 'string' ? (input.file_path as string) : ''
-        await update($, agents, list =>
+        await updateRows($, list =>
           list.map(a =>
             !isRun(a, agentId)
               ? a
@@ -2526,7 +2785,7 @@ export const register: Register = (on, options) => {
         try {
           const done = await $.clock.now()
           const sig = signatureOf(String((e as unknown as { tool?: string }).tool ?? ''), e as unknown as Record<string, unknown>)
-          await update($, agents, list =>
+          await updateRows($, list =>
             list.map(a => {
               if (!isRun(a, agentId)) return a
               // Parallel calls each count: `busy` holds until the last one ends.
@@ -2546,7 +2805,7 @@ export const register: Register = (on, options) => {
     if (!agentId) return { result: 'ignored: only subagents report steps' }
     const at = await $.clock.now()
     let matched = false
-    await update($, agents, list =>
+    await updateRows($, list =>
       list.map(a => {
         if (!isRun(a, agentId)) return a
         matched = true
@@ -2574,14 +2833,14 @@ export const register: Register = (on, options) => {
     const type = String(e.subagent_type ?? '')
     if (!isPipelineAgent(type)) return next(e)
 
-    await update($, flow, prev => {
+    await updateFlow($, prev => {
       const base = prev && !prev.isFinished ? { ...blank(), ...prev } : blank()
       return { ...base, running: base.running + 1, phase: base.phase === 'plan' ? 'delegate' : base.phase }
     })
     try {
       return await next(e)
     } finally {
-      await update($, flow, prev => (prev ? { ...prev, running: Math.max(0, prev.running - 1) } : prev))
+      await updateFlow($, prev => (prev ? { ...prev, running: Math.max(0, prev.running - 1) } : prev))
     }
   })
 
@@ -2592,15 +2851,23 @@ export const register: Register = (on, options) => {
     if (started.deny !== undefined) return started
 
     const at = await $.clock.now()
-    const current = await read($, flow)
+    const current = await readFlow($)
     const planned = plannedFor(current, e.description)
     const brief = typeof e.prompt === 'string' && e.prompt.trim() ? clip(e.prompt.trim().replace(/\s+/g, ' '), MAX_BRIEF) : ''
     // The round is how many earlier tries of this task failed in this job: not a parallel run, not an earlier job's.
     const jobFrom = current && !current.isFinished ? (current.since ?? 0) : at - SAME_JOB_MS
-    await update($, agents, list => {
+    // With no agentId, the call's id stands in; a workflow's agents share theirs (it may be empty), so a taken one is numbered.
+    let rowId = started.agentId ?? e.tool_use_id
+    await updateRows($, list => {
       const round = 1 + list.filter(a => a.status === 'failed' && e.description && norm(a.description) === norm(e.description) && (a.endedAt ?? a.startedAt) >= jobFrom).length
+      if (!started.agentId) {
+        rowId = e.tool_use_id || 'spawn'
+        for (let n = 2; list.some(a => a.id === rowId); n++) rowId = `${e.tool_use_id || 'spawn'}#${n}`
+      }
+      // The row this run continues: the same agent resumed, or one its first request made before this write.
+      const prior = list.find((a): a is RunFlags => !!started.agentId && isRun(a, started.agentId) && (!!e.resume || (a as RunFlags).adopted === true))
       const run: AgentRun = {
-        id: started.agentId ?? e.tool_use_id,
+        id: rowId,
         agentId: started.agentId,
         type: e.subagentType,
         description: e.description,
@@ -2619,15 +2886,16 @@ export const register: Register = (on, options) => {
         ...(planned?.why ? { why: planned.why } : {}),
         ...(brief ? { prompt: brief } : {}),
       }
-      return capRows([...list.filter(a => a.id !== run.id), run])
+      const row = prior ? continued(prior, run, current, at) : run
+      return capRows([...list.filter(a => a !== prior && a.id !== run.id), row])
     })
     await update($, now, () => at)
     if (!isPipelineAgent(e.subagentType)) await ensureImplicit($, at)
-    else await markFirstSpawn($, at, started.agentId ?? e.tool_use_id)
+    else await markFirstSpawn($, at, rowId)
     await syncImplicit($)
     await syncView($)
     if (isPipelineAgent(e.subagentType)) {
-      const f = await read($, flow)
+      const f = await readFlow($)
       await autoOpen($, f && !f.isFinished ? f.title : 'duo-flow')
     } else if (options.autoOpen === 'any') {
       await autoOpen($, 'any-agent')
@@ -2644,15 +2912,15 @@ export const register: Register = (on, options) => {
 
     const model = usage.model || e.model
     const stepAt = await $.clock.now().catch(() => 0)
-    let revived = false
-    await update($, agents, list =>
+    let revived = await adoptRetry($, agentId, model, stepAt).catch(() => false)
+    await updateRows($, list =>
       list.map((a): AgentRun => {
         if (!isRun(a, agentId)) return a
         // A request that follows the end by more than a moment resumes the agent; a straggler of the run that just
         // ended only adds its tokens and leaves the finished row finished.
         const resumed = a.status === 'running' || (stepAt > 0 && a.endedAt !== undefined && stepAt > a.endedAt + RESUME_GRACE_MS)
         if (a.status !== 'running' && resumed) revived = true
-        const flags: Partial<RunFlags> = resumed && a.status !== 'running' ? { noReport: undefined, limited: undefined, stopped: undefined, verdict: undefined, result: undefined, answer: undefined } : {}
+        const flags: Partial<RunFlags> = resumed && a.status !== 'running' ? { noReport: undefined, limited: undefined, stopped: undefined, apiError: undefined, staleStop: awaitsStop(a as RunFlags), verdict: undefined, result: undefined, answer: undefined } : {}
         return {
           ...a,
           ...flags,
@@ -2679,7 +2947,10 @@ export const register: Register = (on, options) => {
         }
       }),
     )
-    if (revived) await syncImplicit($)
+    if (revived) {
+      await syncImplicit($)
+      await syncView($)
+    }
     return result
   })
 
@@ -2687,12 +2958,8 @@ export const register: Register = (on, options) => {
     const agentId = e.agentId
     if (agentId) {
       const at = await $.clock.now()
-      // A turn that did not answer and named a usage limit (or ran while a window was full) stopped at the limit, not by a fault.
-      const model = (await read($, agents)).find(a => isRun(a, agentId))?.model ?? ''
-      const limited = e.reason !== 'answer' && endedByLimit(e as unknown as Record<string, unknown>, await freshLimits($), at, model)
-      // The user pressed stop: not a fault, shown as "stopped". A run that hit max_turns or errored stays failed.
-      const stopped = !limited && (e.reason as string) === 'interrupted'
-      await update($, agents, list =>
+      const lim = e.reason === 'error' ? await freshLimits($) : []
+      await updateRows($, list =>
         list.map((a): RunFlags => {
           if (!isRun(a, agentId)) return a
           // A run whose steps went unseen still gets the turn's own sum.
@@ -2700,9 +2967,13 @@ export const register: Register = (on, options) => {
           // An answer with nothing in it is a finished run that reported nothing.
           const empty = e.reason === 'answer' && !(typeof e.answer === 'string' && e.answer.trim())
           const verdict = verdictOf(e.answer, a.type)
+          const limited = endedByLimit(e, lim, at, a.model, (a as RunFlags).apiError)
+          // The user pressed stop: not a fault, shown as "stopped". A run that errored or was refused stays failed.
+          const stopped = e.reason === 'aborted' || e.isAborted === true
           return {
             ...a,
             noReport: empty || undefined,
+            staleStop: undefined,
             limited: limited || undefined,
             stopped: stopped || undefined,
             status: e.reason === 'answer' ? 'done' : 'failed',
@@ -2719,11 +2990,12 @@ export const register: Register = (on, options) => {
                   model: e.usage.model || a.model,
                   mainModel: keptMain(a.mainModel, e.usage.model || a.model),
                   tokens:
+                    a.tokens +
                     e.usage.input_tokens +
                     e.usage.output_tokens +
                     e.usage.cache_read_input_tokens +
                     e.usage.cache_creation_input_tokens,
-                  costUsd: costOf(e.usage.model || a.model, e.usage, false),
+                  costUsd: a.costUsd + costOf(e.usage.model || a.model, e.usage, false),
                 }
               : {}),
           }
@@ -2740,11 +3012,11 @@ export const register: Register = (on, options) => {
     const s = tr()
     const ui = $.ui.resolve(e)
     const { Box, Text, Button } = ui
-    const f = await read($, flow)
+    const f = await readFlow($)
     // The panel shows the current run: for agents started outside a duo flow, those since its window began (older ones are in the receipts).
-    const list = inRun(f, await read($, agents))
-    const p: Panel = await read($, panel)
-    const at = Math.max(await read($, now), ...list.map(a => a.startedAt), 0)
+    const list = inRun(f, await readRows($))
+    const p: Panel = await readPanel($)
+    const at = Math.max(safeNum(await read($, now)), ...list.map(a => a.startedAt), 0)
 
     const running = list.filter(a => a.status === 'running').reverse()
     const finished = list.filter(a => a.status !== 'running').reverse()
@@ -2767,12 +3039,12 @@ export const register: Register = (on, options) => {
         key="done"
         label={`${finClosed ? (isRtl() ? '◂' : '▸') : '▾'} ${s.finished} · ${finished.length}`}
         plain
-        onPress={() => update($, panel, prev => (isGroupedView ? { ...prev, isFinishedOpen: !prev.isFinishedOpen } : { ...prev, isDoneCollapsed: !prev.isDoneCollapsed }))}
+        onPress={() => updatePanel($, prev => (isGroupedView ? { ...prev, isFinishedOpen: !prev.isFinishedOpen } : { ...prev, isDoneCollapsed: !prev.isDoneCollapsed }))}
       />
     )
     // One open/closed list per agent, in the panel's own state: the terminal rows and the desktop cards share it.
     const toggleOpen = (a: AgentRun) =>
-      update($, panel, prev => {
+      updatePanel($, prev => {
         const ids = openOf(prev)
         return { ...prev, openIds: (ids.includes(a.id) ? ids.filter(x => x !== a.id) : [...ids, a.id]).slice(-MAX_OPEN) }
       })
@@ -2845,7 +3117,7 @@ export const register: Register = (on, options) => {
       const color = colorOf(tier)
       const ctx = ctxOf(a)
       const progress = progressOf(a)
-      const model = `${mainMark(a)}${cardModel(a)}`
+      const model = `${cardModel(a)}${mainMark(a)}`
       const steps = a.stepTotal ? `${stepsDone(a)}/${a.stepTotal}${a.stepNote ? ' ' + a.stepNote : ''} · ` : ''
       return (
         <Box key={a.id} flexDirection="column" marginBottom={1}>
@@ -2886,7 +3158,7 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="column" marginTop={1}>
           <Text wrap="truncate-end">
-            {cut(`${tl.running} ${s.isRunning} · ${tl.done} ${s.doneN}${tl.failed ? ` · ${tl.failed} ${s.failedN}` : ''}${tl.limited ? ` · ${tl.limited} ${s.limitWord}` : ''}${tl.stopped ? ` · ${tl.stopped} ${s.stoppedWord}` : ''} · ${tl.total} ${s.startedSoFar}, ${tl.finished} ${s.nFinished}`)}
+            {cut(`${tl.running} ${runningWord(tl.running)} · ${tl.done} ${s.doneN}${tl.failed ? ` · ${tl.failed} ${s.failedN}` : ''}${tl.limited ? ` · ${tl.limited} ${s.limitWord}` : ''}${tl.stopped ? ` · ${tl.stopped} ${s.stoppedWord}` : ''} · ${tl.total} ${s.startedSoFar}, ${tl.finished} ${s.nFinished}`)}
           </Text>
           {needsOf(list, at).slice(0, MAX_NEEDS).map(n => (
             <Text key={`att-${n.a.id}`} color={n.kind === 'failed' ? '#E5484D' : '#D4A24C'} wrap="truncate-end">
@@ -2975,7 +3247,7 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const f = await read($, flow)
+    const f = await readFlow($)
     if (f === null || e.props.hasSurvey) return next(e)
     // Draw this row with the other mods' bands beneath it. Claude Code's own placeholder ({ type: 'engine' }) is
     // never nested: the desktop drops a band that nests it.
@@ -2984,7 +3256,7 @@ export const register: Register = (on, options) => {
 
     const ui = $.ui.resolve(e)
     const { Box, Text, Button } = ui
-    const list = inRun(f, await read($, agents))
+    const list = inRun(f, await readRows($))
     const crew = list.length + plannedOf(f, list).length
     const isWorking = list.some(a => a.status === 'running')
     const crewLabel = `${crew} ${agentsWord(crew)}`
@@ -3000,7 +3272,7 @@ export const register: Register = (on, options) => {
       : named
     const percent = `${Math.round(ratio(live) * 100)}%`
     const usage = usageShort(await freshLimits($), f.isFinished ? await read($, runBase) : null)
-    const looks = needsOf(list, await read($, now)).length
+    const looks = needsOf(list, safeNum(await read($, now))).length
     const alert = looks ? `⚠ ${looks}` : ''
     const dismiss = (
       <Button
@@ -3008,7 +3280,7 @@ export const register: Register = (on, options) => {
         label="✕"
         plain
         role="dismiss"
-        onPress={() => update($, flow, () => null)}
+        onPress={() => updateFlow($, () => null)}
       />
     )
 

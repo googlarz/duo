@@ -6,17 +6,22 @@ out="${HOME}/.claude/duo-limit-hit.json"
 now=$(date +%s)
 {
   if command -v jq >/dev/null 2>&1; then
-    json=$(printf '%s' "$input" | jq -c --argjson now "$now" '{at: $now, session_id: (.session_id // "")}' 2>/dev/null) \
-      || json=$(printf '{"at":%s,"session_id":""}' "$now")
+    json=$(printf '%s' "$input" | jq -nc --argjson now "$now" '
+      (try input catch null) as $d
+      | (if ($d | type) == "object" then $d.session_id else null end) as $s
+      | {at: $now, session_id: (if ($s | type) == "string" then $s else "" end)}' 2>/dev/null) \
+      || json=""
     [ -n "$json" ] || json=$(printf '{"at":%s,"session_id":""}' "$now")
   elif command -v python3 >/dev/null 2>&1; then
     json=$(printf '%s' "$input" | python3 -c '
-import json, sys, time
+import json, sys
 try:
-    d = json.load(sys.stdin)
+    d = json.JSONDecoder().raw_decode(sys.stdin.read().lstrip())[0]
 except Exception:
-    d = {}
-print(json.dumps({"at": int(time.time()), "session_id": str((d or {}).get("session_id", ""))}, separators=(",", ":")))' 2>/dev/null)
+    d = None
+s = d.get("session_id") if isinstance(d, dict) else None
+print(json.dumps({"at": int(sys.argv[1]), "session_id": s if isinstance(s, str) else ""}, separators=(",", ":")))' "$now" 2>/dev/null)
+    [ -n "$json" ] || json=$(printf '{"at":%s,"session_id":""}' "$now")
   else
     json=$(printf '{"at":%s,"session_id":""}' "$now")
   fi

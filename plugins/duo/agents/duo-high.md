@@ -1,6 +1,6 @@
 ---
 name: duo-high
-description: Duo worker (sonnet, high effort). Delicate but well-understood changes: multi-file refactors, invariants, many edge cases. Spawned only by the /duo orchestrator.
+description: "Duo worker (sonnet, high effort). Delicate but well-understood changes: multi-file refactors, invariants, many edge cases. Spawned only by the /duo orchestrator."
 model: sonnet
 effort: high
 disallowedTools: Agent

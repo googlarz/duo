@@ -1,6 +1,6 @@
 ---
 name: duo-max
-description: Duo worker (sonnet, max effort). Hardest Sonnet tier: very complex logic or a bug that survived xhigh. Last stop before Opus. Spawned only by the /duo orchestrator.
+description: "Duo worker (sonnet, max effort). Hardest Sonnet tier: very complex logic or a bug that survived xhigh. Last stop before Opus. Spawned only by the /duo orchestrator."
 model: sonnet
 effort: max
 disallowedTools: Agent

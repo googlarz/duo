@@ -1,6 +1,6 @@
 ---
 name: duo-haiku
-description: Duo worker (haiku, low effort). Purely mechanical edits: one exact pattern applied in many places, no judgment. Always followed by a verifier. Spawned only by the /duo orchestrator.
+description: "Duo worker (haiku, low effort). Purely mechanical edits: one exact pattern applied in many places, no judgment. Always followed by a verifier. Spawned only by the /duo orchestrator."
 model: haiku
 effort: low
 disallowedTools: Agent

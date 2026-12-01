@@ -78,20 +78,23 @@ duo is a fork of **claude-kit** by JohnnyVizz ([JohnnyVizz/claude-kit](https://g
 
 ## Optional extras
 
-**Usage guard (`/duo:setup`).** The panel reads your usage live; run this only as the fallback if you want the guard through the status line, so duo slows down near your limit: at 80% it stops using the Fable plan and caps workers at medium, at 95% it stops starting new work. It asks first, then adds a small helper to your status line (your own status line keeps working) by changing `statusLine` in `~/.claude/settings.json` and keeping a backup as `settings.json.bak-duo`. Designed, not yet tested on a real limit. Details: [usage-limits guide](plugins/duo/docs/usage-limits.md).
+**Usage guard (`/duo:setup`).** The panel reads your usage live; run this only as the fallback if you want the guard through the status line, so duo slows down near your limit: at 80% it stops using the Fable plan and caps workers at medium, at 95% it stops starting new work. It asks first, then adds a small helper to your status line (your own status line keeps working) by changing `statusLine` in `~/.claude/settings.json` and keeping a backup as `settings.json.bak-duo`. At session start duo upgrades that helper copy only if it is an unmodified, older shipped version; a copy you edited or a symlink is kept, with a one-line notice. Designed, not yet tested on a real limit. Details: [usage-limits guide](plugins/duo/docs/usage-limits.md).
 
 **Your own rules in `CLAUDE.md`.** duo's defaults are plain instructions, so you change them the way you change any Claude Code behaviour: with rules in `CLAUDE.md`, global (`~/.claude/CLAUDE.md`) or per project. For example:
 
 ```markdown
 ## duo
-- Fable only for the plan and the review (and as a last-resort worker); Opus only as an escalation worker with your approval.
+- Fable for the plan and the review; as a worker only as a last resort, once per flow, with my approval.
+- Opus as a worker only after a failed Sonnet `max` attempt, with my approval.
 - Cap effort at medium unless I say otherwise.
 - Always run the final review, even on small jobs.
 ```
 
-The one thing a rule cannot quietly switch off is the safety stop: Opus as a worker still needs your explicit yes.
+The safety stop stays: `duo-opus` and `duo-fable` as workers need your yes, unless you have pre-approved that model (in the task or with a rule).
 
 **What duo keeps on your machine.** `~/.claude/duo-history.jsonl` (one line per run: size, tiers, how much of your limit it used; used for a forecast after a few runs), the panel's last ten run receipts (in the plugin's own store under your Claude Code config folder), and with `/duo:setup` also `~/.claude/duo-usage.json`. duo's own scripts make no network calls (the agents themselves use Claude Code's normal tools, such as the shell, and the advisor can fetch web pages).
+
+**duo-flow.** The original flow with Opus and Fable workers ([README](plugins/duo-flow)): `/plugin install duo-flow@duo`.
 
 **session-band.** A band above the prompt with turn, speed, cost, cache countdown and context. Optional: `/plugin install session-band@duo`.
 
@@ -99,11 +102,20 @@ The one thing a rule cannot quietly switch off is the safety stop: Opus as a wor
 
 A recent Claude Code (tested on 2.1.314, needs 2.1.292 or later) on a Pro or Max plan; the usage reading needs a subscription. The panel works in the desktop app.
 
-To remove duo:
+To update, refresh the marketplace, then each plugin you installed, and restart Claude Code:
+
+```
+claude plugin marketplace update duo
+claude plugin update duo@duo
+claude plugin update duo-progress@duo
+```
+
+To remove duo (also uninstall `duo-flow@duo` and `session-band@duo` if you added them; the last line removes the marketplace):
 
 ```
 /plugin uninstall duo@duo
 /plugin uninstall duo-progress@duo
+/plugin marketplace remove duo
 ```
 
 Only if you ran `/duo:setup` (it is what creates the backup), put your status line back: change `statusLine` in `~/.claude/settings.json` to what it was (the backup `~/.claude/settings.json.bak-duo` shows the old value; copying the whole file back also undoes any settings you changed since), and delete `~/.claude/duo-usage-cache.sh`, `duo-usage.json`, `duo-limit-hit.json` and `duo-history.jsonl` if you like.
@@ -134,10 +146,10 @@ Every agent in the panel is a small animated pixel crab, and its costume follows
 </p>
 
 <p align="center">
-  <img src="assets/duo-task.svg" alt="Each task: brief, built by Sonnet, checked by a fresh checker, reviewed by Fable, accepted. Failures go back with a defect list, max two attempts, Opus as a worker only with your approval" width="100%">
+  <img src="assets/duo-task.svg" alt="Each task: brief, built by Sonnet, checked by a fresh checker, reviewed by Fable, accepted. Failures go back with a defect list, max two Sonnet attempts, then Opus after a failed max attempt or Fable once per flow, as workers only with your approval" width="100%">
 </p>
 
-Sonnet does the volume and Fable is the gate. Up to 2 tasks skip both Fable calls (you plan them yourself); 3 to 4 low-risk tasks get the Fable plan and one final review. Two attempts per task, a checker that did not write the code, and Opus as a worker only if you say yes.
+Sonnet does the volume and Fable is the gate. Up to 2 tasks skip both Fable calls (you plan them yourself); 3 to 4 low-risk tasks get the Fable plan and one final review. At most two Sonnet attempts per task and a checker that did not write the code. Then Opus (once, only if the second attempt was at `max` and failed) and Fable (once per flow: after Opus failed, or for a very high-stakes task), each as a worker only with your yes, unless pre-approved.
 
 | Effort | Used for |
 | --- | --- |

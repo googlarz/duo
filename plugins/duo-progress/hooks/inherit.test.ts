@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 const PLUGIN = 'duo-progress'
-const MARK = 'main model, none passed'
+const MARK = 'main model'
 const MAIN = 'claude-opus-5-5'
 const pane = { title: '', isFocused: false, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
 
@@ -23,7 +23,7 @@ const shown = async ($: Engine, surface: 'desktop' | 'terminal') => {
   const ui = await mount($, surface)
   await ui.press({ key: surface === 'desktop' ? 'card-a1' : 'open-a1' })
   const pictures = (await ui.findAll({ type: 'Svg' })).map(el => String(el.props.source)).join('')
-  const details = await ui.find({ type: 'Text', text: new RegExp(`Model: .*${MARK}`) })
+  const details = await ui.find({ type: 'Text', text: new RegExp(`Model: Opus.*${MARK}`) })
   const anywhere = await ui.find({ type: 'Text', text: new RegExp(MARK) })
   return { ui, pictures, details, anywhere }
 }
@@ -42,7 +42,7 @@ test('main model: the terminal row and Details are marked too', async ($, on) =>
   await spawn($)
   const r = await shown($, 'terminal')
   expect(r.details).toBeDefined()
-  expect(await r.ui.find({ type: 'Text', text: new RegExp(`general-purpose · ${MARK}`) })).toBeDefined()
+  expect(await r.ui.find({ type: 'Text', text: new RegExp(`general-purpose · Opus 5\\.5 · ${MARK}`) })).toBeDefined()
 })
 
 test('main model: a fork is marked even when a model was passed', async ($, on) => {

@@ -1,6 +1,6 @@
 ---
 name: duo-fable
-description: Duo worker (fable, high effort). Last resort: tasks Opus xhigh could not solve, or the hardest logic, high-stakes decisions and design that needs insight. Spawned only by the /duo orchestrator.
+description: "Duo worker (fable, high effort). Last resort: tasks Opus xhigh could not solve, or the hardest logic, high-stakes decisions and design that needs insight, and only with the user's consent. Spawned only by the /duo orchestrator."
 model: fable
 effort: high
 disallowedTools: Agent

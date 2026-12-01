@@ -89,6 +89,9 @@ export type Panel = {
   openIds?: string[]
 }
 
+export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
+export type RunBase = Partial<Record<'five_hour' | 'seven_day', number>> | null
+
 declare module 'claude-code' {
   interface PluginState {
     'duo-progress': {
@@ -96,6 +99,9 @@ declare module 'claude-code' {
       agents: AgentRun[]
       panel: Panel
       now: number
+      limits: Limit[]
+      runBase: RunBase
+      closedAt: number | null
     }
   }
 }

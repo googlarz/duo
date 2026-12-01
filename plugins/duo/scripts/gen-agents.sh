@@ -25,7 +25,7 @@ BODY
 # gen <tier> <model> <effort> <description>
 gen() {
   {
-    printf -- '---\nname: duo-%s\ndescription: %s\nmodel: %s\neffort: %s\ndisallowedTools: Agent\n---\n\n' "$1" "$4" "$2" "$3"
+    printf -- '---\nname: duo-%s\ndescription: "%s"\nmodel: %s\neffort: %s\ndisallowedTools: Agent\n---\n\n' "$1" "$4" "$2" "$3"
     body
   } > "$dir/duo-$1.md"
 }
@@ -37,4 +37,4 @@ gen xhigh sonnet xhigh "Duo worker (sonnet, xhigh effort). Unfamiliar or messy c
 gen max sonnet max "Duo worker (sonnet, max effort). Hardest Sonnet tier: very complex logic or a bug that survived xhigh. Last stop before Opus. Spawned only by the /duo orchestrator."
 gen opus opus xhigh "Duo worker (opus, xhigh effort). Escalation only: tasks Sonnet max could not solve, and only with the user's consent. Spawned only by the /duo orchestrator."
 gen haiku haiku low "Duo worker (haiku, low effort). Purely mechanical edits: one exact pattern applied in many places, no judgment. Always followed by a verifier. Spawned only by the /duo orchestrator."
-gen fable fable high "Duo worker (fable, high effort). Last resort: tasks Opus xhigh could not solve, or the hardest logic, high-stakes decisions and design that needs insight. Spawned only by the /duo orchestrator."
+gen fable fable high "Duo worker (fable, high effort). Last resort: tasks Opus xhigh could not solve, or the hardest logic, high-stakes decisions and design that needs insight, and only with the user's consent. Spawned only by the /duo orchestrator."

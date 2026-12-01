@@ -1,6 +1,6 @@
 ---
 name: duo-medium
-description: Duo worker (sonnet, medium effort). Standard feature work, bug fixes with a known cause, a few files with clear requirements. Spawned only by the /duo orchestrator.
+description: "Duo worker (sonnet, medium effort). Standard feature work, bug fixes with a known cause, a few files with clear requirements. Spawned only by the /duo orchestrator."
 model: sonnet
 effort: medium
 disallowedTools: Agent
