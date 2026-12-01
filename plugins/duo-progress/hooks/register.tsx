@@ -1540,8 +1540,9 @@ const rowCrab = (W: number, x: number, y: number, costume: string, dim = false, 
 const svg = (W: number, H: number, body: string): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${PANE_CSS}${CRAB_CSS}${body}</svg>`
 
-// A finished run shows all its steps done, whatever the worker last reported.
-export const stepsDone = (a: AgentRun): number => (a.status === 'done' && a.stepTotal ? a.stepTotal : (a.stepDone ?? 0))
+// A finished run that reported progress shows all its steps done (workers often skip the last report); one that
+// reported none keeps 0, so a worker that stopped on a block never reads as 5/5.
+export const stepsDone = (a: AgentRun): number => (a.status === 'done' && a.stepTotal && (a.stepDone ?? 0) > 0 ? a.stepTotal : (a.stepDone ?? 0))
 
 const WINDOWS: readonly (readonly [string, string])[] = [['five_hour', '5h'], ['seven_day', '7d']]
 

@@ -20,7 +20,9 @@ test('limitTile: no reading, a spend limit or a non-number gives null', () => {
 const run = (o: Partial<AgentRun>) => ({ status: 'running', stepTotal: 2, stepDone: 0, ...o }) as AgentRun
 
 test('stepsDone: a finished run shows every step done', () => {
-  expect(stepsDone(run({ status: 'done' }))).toBe(2)
+  expect(stepsDone(run({ status: 'done', stepDone: 1 }))).toBe(2)
+  // none reported (a worker stopped by a block): not 2/2
+  expect(stepsDone(run({ status: 'done' }))).toBe(0)
 })
 
 test('stepsDone: a running run shows what it reported; none reported is 0', () => {
