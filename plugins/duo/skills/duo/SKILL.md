@@ -161,4 +161,4 @@ In the history file a loop or a swarm counts as one task, so forecasts from such
 
 ## 14. History and context hygiene
 
-Always read `history.md` at close (it has the line format, which also creates the file on the first run). At planning read it only if `~/.claude/duo-history.jsonl` exists (forecast, learning). Also read it after the report when the user's next request is unrelated (context hygiene; if it continues the same work, `/compact` instead).
+Always read `history.md` at close (it has the line format, incl. the optional `shape` you write: loop or swarm when the whole run was one loop or one swarm, else duo; it also creates the file on the first run). At planning read it only if `~/.claude/duo-history.jsonl` exists (forecast, learning). Also read it after the report when the user's next request is unrelated (context hygiene; if it continues the same work, `/compact` instead).

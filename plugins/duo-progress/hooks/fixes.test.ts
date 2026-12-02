@@ -314,3 +314,11 @@ test('fix 13: finished accepts the string "true"', async ($, on) => {
   await call({ finished: 'true' })
   expect(state.get('flow')?.value).toMatchObject({ isFinished: true })
 })
+
+test('compact card: a main-model run whose mark does not fit shows a glyph, one without the mark does not', () => {
+  const rowsOf = (main: boolean) => taskRowsOf(null, Array.from({ length: 25 }, (_, i) => mk({ id: `c${i}`, description: `T${i}`, ...(main ? { mainModel: 'claude-sonnet-5-5' } : { model: 'claude-sonnet-5-5' }) })))
+  const marked = planSvg(240, rowsOf(true), 5000).source
+  expect(marked).toContain('*')
+  expect(marked).toContain('<title>Sonnet 5.5 · main model</title>')
+  expect(planSvg(240, rowsOf(false), 5000).source).not.toContain('*')
+})

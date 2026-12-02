@@ -1992,7 +1992,8 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number): { sourc
     // The main-model mark follows it where the whole of both fits; on a narrower card the hover text carries it.
     const subRoom = Math.max(30, cw - 50)
     const marked = compact && a ? `${shortModel(a)}${mainMark(a)}` : ''
-    const subTail = !compact || !a ? '' : textWidth(marked, 11.5) <= subRoom ? marked : shortModel(a)
+    // Where only the short model fits, a small "*" after it stands for the mark; the full text stays in the hover title.
+    const subTail = !compact || !a ? '' : textWidth(marked, 11.5) <= subRoom ? marked : a.mainModel && textWidth(`${shortModel(a)} *`, 11.5) <= subRoom ? `${shortModel(a)} *` : shortModel(a)
     const tailRoom = subRoom - textWidth(` · ${subTail}`, 11.5)
     const subShown = !subTail ? fitText(sub, 11.5, subRoom) : sub && tailRoom >= 24 ? `${fitText(sub, 11.5, tailRoom)} · ${subTail}` : subTail
     const subText = T(W, 'm', to.x + 44, to.y + (compact ? 33 : two ? 48 : 35), 11.5, 400, subShown, 'start')

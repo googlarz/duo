@@ -4,14 +4,16 @@
 
 `~/.claude/duo-history.jsonl` is duo's own log, one JSON line per finished run, written by you at close with Bash (`printf '%s\n' '<json>' >> ~/.claude/duo-history.jsonl`):
 
-`{"at": epoch s, "title", "tasks": {"low": n, "medium": n, ...}, "opus_calls": n, "fable_calls": n, "escalations": n, "used_5h": pct points or null, "used_7d": pct points or null}`
+`{"at": epoch s, "title", "tasks": {"low": n, "medium": n, ...}, "opus_calls": n, "fable_calls": n, "escalations": n, "used_5h": pct points or null, "used_7d": pct points or null, "shape": "loop"|"swarm"|"duo"}`
 
+- `shape` is optional: how the work ran, written at close: `loop` or `swarm` only when the whole run was one loop or one swarm, else `duo`. A line without it counts as `duo`.
 - Create the file if it is missing; if a write fails, skip it silently.
 - The file stays on the user's machine; tell them it exists in the final report once.
 
 ## Forecast and learning
 
 - Before planning, read at most the last 40 lines.
+- Ignore `loop` and `swarm` lines when forecasting and learning about ordinary flows (each counts as one task, SKILL.md section 12a, so they mislead).
 - Forecast = the range of `used_5h` over past runs of a similar size (task count within one), shown as a range, not a point. With fewer than 3 such runs, say nothing about it.
 - Learning: if a tier shows escalations in more than a third of its past runs, start similar tasks one tier higher and say so in one line.
 
