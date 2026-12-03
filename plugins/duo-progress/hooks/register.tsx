@@ -17,6 +17,9 @@ const limits = atom({ plugin: 'duo-progress', key: 'limits' } as const, [] as Li
 // The usage when the current flow began: what a run cost is the move since.
 type RunBase = Partial<Record<'five_hour' | 'seven_day', number>> | null
 const runBase = atom({ plugin: 'duo-progress', key: 'runBase' } as const, null as RunBase)
+// When the main session's prompt cache runs out: an hour after its last answer.
+const cacheUntil = atom({ plugin: 'duo-progress', key: 'cacheUntil' } as const, null as number | null)
+const CACHE_TTL_MS = 60 * 60 * 1000
 // When the last planned flow was closed: the agents that started before it belong to that job, never to the next one.
 const closedAt = atom({ plugin: 'duo-progress', key: 'closedAt' } as const, null as number | null)
 
@@ -2137,6 +2140,10 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
   return { source: out.join(''), width: Math.ceil(x) }
 }
 
+// Whole minutes of prompt cache left, 0 once it ran out; null before the first answer.
+export const cacheLeft = (until: number | null | undefined, nowMs: number): number | null =>
+  typeof until === 'number' && Number.isFinite(until) && nowMs > 0 ? Math.max(0, Math.ceil((until - nowMs) / 60_000)) : null
+
 // The top of the pane: what the job is, how far it is and what your limit is.
 export const statusSvg = (
   W: number,
@@ -2148,6 +2155,7 @@ export const statusSvg = (
   nowMs = 0,
   runUse = '',
   note = '',
+  cache: number | null = null,
 ): { source: string; height: number } => {
   const s = tr()
   const tl = tally(list)
@@ -2156,6 +2164,10 @@ export const statusSvg = (
   const lt = limitTile(lim, nowMs)
   const meters = limitMeters(W, lim, nowMs)
   const cost = `≈${fmtCost(t.cost)}`
+  const cacheText = cache === null ? '' : `cache ${cache}m`
+  // Amber from 20 minutes, red from 10: the same marks as session-band.
+  const cacheColor = cache === null || cache > 20 ? '' : ` style="fill:${cache > 10 ? C_CHECK : C_FAIL}"`
+  const cacheW = cacheText ? textWidth(cacheText, 12) + 12 : 0
   const rightW = meters.width || textWidth(cost, 12)
   const sub = [`${tl.finished}/${total} ${s.doneN}`, tl.running ? `${tl.running} ${runningWord(tl.running)}` : '', tl.failed ? `${tl.failed} ${s.failedN}` : '', tl.limited ? `${tl.limited} ${s.limitWord}` : '', tl.stopped ? `${tl.stopped} ${s.stoppedWord}` : '', list.length ? fmtSpan(t.time) : '', runUse].filter(Boolean).join(' · ')
   // The orchestrator's note takes a line under the title.
@@ -2172,7 +2184,7 @@ export const statusSvg = (
       height,
       `${lt?.tip ? `<title>${xml(lt.tip)}</title>` : ''}${meters.width ? meters.source : T(W, 's', W - GP, 21, 12, 400, cost, 'end', ' font-variant-numeric="tabular-nums"')}
 ${T(W, 't', GP, 22, 16, 700, fitText(title || s.pane, 16, Math.max(TITLE_MIN, wide - rightW - 12)), 'start')}
-${note ? T(W, 'm', GP, 40, 12, 400, fitText(note, 12, wide), 'start') : ''}${T(W, 'm', GP, 42 + d, 12, 400, fitText(sub, 12, wide), 'start')}
+${note ? T(W, 'm', GP, 40, 12, 400, fitText(note, 12, wide), 'start') : ''}${T(W, 'm', GP, 42 + d, 12, 400, fitText(sub, 12, wide - cacheW), 'start')}${cacheText ? T(W, 'm', W - GP, 42 + d, 12, 400, cacheText, 'end', ` font-variant-numeric="tabular-nums"${cacheColor}`) : ''}
 <rect class="k" x="${GP}" y="${48 + d}" width="${wide}" height="6" rx="3"/>${seg(0, wd, C_DONE)}${seg(wd, wr, C_RUN)}${seg(wd + wr, wf, C_FAIL)}${seg(wd + wr + wf, wl, C_CHECK)}`,
     ),
     height,
@@ -2648,8 +2660,10 @@ export const register: Register = (on, options) => {
       $.clock.every(1000, () => {
         void (async () => {
           const list = await readRows($)
-          if (!list.some(a => a.status === 'running')) return
           const at = await $.clock.now()
+          const cache = cacheLeft(await read($, cacheUntil), at)
+          // With nothing running the pane redraws only when the cache minute changes.
+          if (!list.some(a => a.status === 'running') && (cache === null || cache === cacheLeft(await read($, cacheUntil), await read($, now)))) return
           await update($, now, () => at)
         })()
       })
@@ -2659,6 +2673,8 @@ export const register: Register = (on, options) => {
 
   on('session.end', async ($, e, next) => {
     try {
+      // A cleared conversation starts a new prompt: the old cache no longer counts.
+      if (e.reason === 'clear') await update($, cacheUntil, () => null)
       await closeStale($, e.reason !== 'clear' && e.reason !== 'resume')
     } catch {}
     return next(e)
@@ -3006,6 +3022,12 @@ export const register: Register = (on, options) => {
       await update($, now, () => at)
       await syncImplicit($)
       await syncView($)
+    } else {
+      try {
+        const at = await $.clock.now()
+        await update($, cacheUntil, () => at + CACHE_TTL_MS)
+        await update($, now, () => at)
+      } catch {}
     }
     return next(e)
   })
@@ -3026,6 +3048,7 @@ export const register: Register = (on, options) => {
     const t = totals(list, at)
     const lim = await freshLimits($)
     const nowMs = await $.clock.now().catch(() => 0)
+    const cache = cacheLeft(await read($, cacheUntil), nowMs)
     // What the run cost in limit, once nothing runs any more.
     const five = runDelta(await read($, runBase), lim).find(d => d.short === '5h')
     const runUse = five && list.length > 0 && list.every(a => a.status !== 'running') ? `${s.thisRun}: ${five.pct > 0 ? fmtPct(five.pct) : '<1%'} 5h` : ''
@@ -3081,7 +3104,7 @@ export const register: Register = (on, options) => {
       // In Hebrew the column hugs the right edge: buttons right-aligned.
       const align = isRtl() ? 'flex-end' : undefined
       // The plan and the work as one picture: a card per task with arrows from what it waits for.
-      const top = statusSvg(W, list, at, title, taskRows.length, lim, nowMs, runUse, f?.note ?? '')
+      const top = statusSvg(W, list, at, title, taskRows.length, lim, nowMs, runUse, f?.note ?? '', cache)
       const plan = taskRows.length ? planSvg(W, taskRows, at) : null
       // The Details buttons and the open blocks are under the picture: the grid grows with them.
       const cardRows = detailRowsOf(shownRowsOf(taskRows), openOf(p))
@@ -3218,6 +3241,7 @@ export const register: Register = (on, options) => {
         {f?.note ? <Text dimColor wrap="truncate-end">{f.note}</Text> : null}
         <Text dimColor>
           ≈{fmtCost(t.cost)} · {fmtTokens(t.tokens)} {s.tokensWord} · {fmtTime(t.time)}
+          {cache === null ? '' : ` · cache ${cache}m`}
         </Text>
         {isGroupedView ? groupedTerminal() : (
           <Box flexDirection="column" marginTop={1}>

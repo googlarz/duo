@@ -102,6 +102,7 @@ declare module 'claude-code' {
       limits: Limit[]
       runBase: RunBase
       closedAt: number | null
+      cacheUntil: number | null
     }
   }
 }
