@@ -258,7 +258,7 @@ test('planSvg: the worst plans still draw under the engine\'s 131072 characters'
   }
   for (const W of [240, 480, 900]) {
     expect(size(10, W, 8, 'duo-medium')).toBeLessThan(131072) // the most costume crabs
-    expect(size(40, W, 20, 'duo-medium')).toBeLessThan(131072) // the most cards, plain crabs, the most arrows
+    expect(size(24, W, 20, 'duo-medium')).toBeLessThan(131072) // the most cards, plain crabs, the most arrows
     expect(size(200, W, 8, 'duo-low')).toBeLessThan(131072) // a plan past the cap
   }
 })
@@ -367,11 +367,13 @@ test('planSvg: when a title needs two lines every card gets taller, so the cards
   expect(long.height).toBeGreaterThan(short.height)
 })
 
-test('planSvg: many agents without a plan wrap into a grid, smaller from twenty-five on', () => {
+test('planSvg: many agents without a plan wrap into a grid of at most 24 cards and a count', () => {
   const few = planSvg(632, taskRowsOf(null, Array.from({ length: 12 }, (_, i) => mk({ id: `a${i}`, description: `Job ${i}` }))), 5)
   const many = planSvg(632, taskRowsOf(null, Array.from({ length: 60 }, (_, i) => mk({ id: `a${i}`, description: `Job ${i}` }))), 5)
   expect(few.height).toBeLessThan(400)
-  expect(many.height).toBeLessThan(60 * 20)
+  expect(many.source.split('class="tile"').length - 1).toBe(24)
+  expect(many.source).toContain('+36 agents')
+  expect(many.height).toBeLessThan(900)
 })
 
 test('band: a warning count shows beside the usage', () => {

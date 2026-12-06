@@ -160,17 +160,39 @@ test('retry: round 2 shows on the card line, round 1 shows nothing', () => {
   expect(card([mk({ id: 'b', description: 'Build', stepTotal: 5, stepDone: 2 })])).not.toContain('round')
 })
 
-test('retry: the failed card of a task that was run again is faded and leaves the legend; the new one is not', () => {
-  const old = mk({ id: 'old', description: 'Build', status: 'failed', startedAt: 1, endedAt: 4 })
-  const again = mk({ id: 'new', description: 'Build', round: 2, startedAt: 10 })
-  const both = card([old, again])
-  expect(both).toContain('opacity="0.4"')
-  expect(both.split('opacity="0.4"').length).toBe(2) // only the old card
-  expect(both).not.toMatch(/font-size="10\.5"[^>]*>error</) // no legend entry for the retried failure
-  // The only failure of a task that was not run again stays at full strength.
-  expect(card([old])).not.toContain('opacity="0.4"')
+test('retry: sequential runs of one title are one card, the latest, saying the round', () => {
+  const old = mk({ id: 'old', description: 'Build', status: 'failed', startedAt: 1, endedAt: 4, result: 'boom' })
+  const again = mk({ id: 'new', description: 'Build', startedAt: 10 })
+  const rows = taskRowsOf(null, [old, again])
+  expect(rows).toHaveLength(1)
+  expect(rows[0]?.a).toMatchObject({ id: 'new', round: 2 })
+  const one = card([old, again])
+  expect(one).toContain('round 2 ·')
+  expect(one).not.toContain('boom')
+  expect(one).not.toMatch(/font-size="10\.5"[^>]*>error</) // no legend entry for the retried failure
+  // Finished runs that followed each other merge too.
+  expect(taskRowsOf(null, [mk({ id: 'a', description: 'Build', status: 'done', startedAt: 1, endedAt: 4 }), again])).toHaveLength(1)
   // A different description is not matched: nothing is hidden by a guess.
-  expect(card([old, mk({ id: 'other', description: 'Build v2', startedAt: 10 })])).not.toContain('opacity="0.4"')
+  expect(taskRowsOf(null, [old, mk({ id: 'other', description: 'Build v2', startedAt: 10 })])).toHaveLength(2)
+})
+
+test('retry: runs of one title going at the same time stay apart; a later one takes the failed one\'s place', () => {
+  const a = mk({ id: 'a', description: 'Scan', startedAt: 1 })
+  const b = mk({ id: 'b', description: 'Scan', startedAt: 2 })
+  expect(taskRowsOf(null, [a, b]).map(r => r.a?.id)).toEqual(['a', 'b'])
+  const rows = taskRowsOf(null, [{ ...a, status: 'done', endedAt: 20 }, { ...b, status: 'failed', endedAt: 5 }, mk({ id: 'c', description: 'Scan', startedAt: 30 })])
+  expect(rows.map(r => r.a?.id)).toEqual(['a', 'c'])
+  expect(rows[1]?.a?.round).toBe(2)
+})
+
+test('retry: a failed parallel run that a later run did not take the place of stays as a faded card with no legend entry', () => {
+  const failed = (id: string, endedAt: number) => mk({ id, description: 'Scan', status: 'failed', startedAt: 1, endedAt })
+  const list = [failed('a', 4), failed('b', 5), mk({ id: 'c', description: 'Scan', startedAt: 10 })]
+  expect(taskRowsOf(null, list).map(r => r.a?.id)).toEqual(['a', 'c'])
+  const src = card(list)
+  expect(src.split('opacity="0.4"').length).toBe(2) // only the earlier card
+  expect(src).not.toMatch(/font-size="10\.5"[^>]*>error</)
+  expect(card([failed('a', 4)])).not.toContain('opacity="0.4"')
 })
 
 // ---- limit and failed are counted the same way in every view ----

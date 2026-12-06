@@ -40,6 +40,7 @@ If `mcp__duo-progress__progress` is among your tools (including deferred; load w
 - After the plan, call it with `title` (a few words naming the user's task, for example "Fix German metadata", never "duo"; changing it later starts a new flow), `total`, `tasks` and `phase: "delegate"`.
 - `tasks`: `[{ title, tier, why, after }]`; `tier` = the agent name (`duo-high`, `duo-reviewer`, ...); `why` = one short sentence on why that tier fits ("known cause, two files").
 - Task titles are unique and passed verbatim as the Agent `description`; an agent matching no task gets its own card. An Explore or `general-purpose` agent is not a task unless you list it, with the nearest duo tier name.
+- When a run has several stages or tasks are added mid-run, give each task a short `stage` name (one name per stage; the panel groups by it), and list verifiers and reviewers in `tasks` with `after`.
 - Afterwards: `done` as tasks are accepted; `accepted` per task (`false` when you return it, `true` when you accept it; the bar then counts accepted tasks); `phase: "review"` while reviewing; `finished: true` at close.
 - Each later call may resend only the changed tasks as `{title, accepted}` or `{title, why}` entries (patched by title); a call carrying new `tier` fields replaces the whole list.
 - `note`: one short sentence saying which gate was skipped and why (fast path, usage cap, Opus or Fable session); shown in the panel header and receipt.

@@ -86,14 +86,28 @@ test('card: before the first turn step a duo agent shows its tier\'s effort; a r
   expect(one({ type: 'general-purpose' })).not.toContain('Sonnet 5.5 ·') // an unknown type has none to fall back on
 })
 
-test('compact card (more than 24): the status line keeps model and effort in a short form', () => {
+test('more than 24 cards: 24 are drawn at full width with model and effort in words, the rest counted', () => {
   const list = Array.from({ length: 26 }, (_, i) => mk({ id: `c${i}`, description: `Task ${i}`, type: i === 0 ? 'duo:duo-fable' : 'duo:duo-high', model: i === 0 ? 'claude-fable-5-1' : 'claude-sonnet-5-5', effort: i === 1 ? 'low' : undefined }))
   const { source } = planSvg(900, taskRowsOf(null, list), 5)
-  expect(source).toContain('Fable·high') // static, no step seen yet
-  expect(source).toContain('Sonnet·low') // reported
-  expect(source).toContain('Sonnet·high')
-  expect(source).not.toContain('Sonnet 5.5 ·') // no long model line in compact mode
+  expect(source.split('class="tile"').length - 1).toBe(24)
+  expect(source).toContain('+2 agents')
+  expect(source).toContain('Fable 5.1 · high') // static, no step seen yet
+  expect(source).toContain('ran as Sonnet 5.5') // reported another effort than the tier's
+  expect(source).toContain('Sonnet 5.5 · high')
 })
+
+// One test per kind: all three together run past the 5 s test limit.
+for (const [type, model, effort, words] of [['duo:duo-medium', 'claude-sonnet-5-5', undefined, 'Sonnet 5.5 · medium'], ['duo:duo-fable', 'claude-fable-5-1', undefined, 'Fable 5.1 · high'], ['general-purpose', 'claude-sonnet-5-5', 'xhigh', 'Sonnet 5.5 · xhigh']] as const) {
+  test(`running cards: ${words} is never cut, on any pane width with 1 to 24 cards`, () => {
+    for (let n = 1; n <= 24; n++) {
+      const rows = taskRowsOf(null, Array.from({ length: n }, (_, i) => mk({ id: `c${i}`, description: `Task ${i}`, type, model, effort })))
+      for (const W of [...Array.from({ length: 95 }, (_, k) => 240 + k * 7), 900]) {
+        const lines = [...planSvg(W, rows, 5).source.matchAll(/font-weight="500">([^<]*)<\/text>/g)].map(m => m[1])
+        expect(lines).toEqual(Array(n).fill(words))
+      }
+    }
+  })
+}
 
 // ---- 3. gates have no step tool ----
 

@@ -77,7 +77,7 @@ type ProgressInput = {
   phase?: Phase
   finished?: boolean
   note?: string
-  tasks?: { title?: string; tier?: string; after?: number[]; why?: string; accepted?: boolean }[]
+  tasks?: { title?: string; tier?: string; after?: number[]; why?: string; accepted?: boolean; stage?: string }[]
 }
 
 // ---------------------------------------------------------------------------
@@ -98,8 +98,9 @@ const listOf = <T,>(v: unknown, ok: (x: unknown) => boolean): T[] => (Array.isAr
 
 const safeTask = (v: Bag): PlannedTask => {
   const t: Bag = { ...v, title: v.title, tier: safeText(v.tier), after: listOf<number>(v.after, isNum) }
-  keepIf(t, isText, ['why'])
+  keepIf(t, isText, ['why', 'stageLabel'])
   keepIf(t, x => typeof x === 'boolean', ['accepted'])
+  keepIf(t, x => isNum(x) && Number.isInteger(x) && x > 0, ['stage'])
   return t as unknown as PlannedTask
 }
 
@@ -117,6 +118,7 @@ const safeFlow = (v: unknown): Flow | null => {
   }
   keepIf(f, isText, ['note'])
   keepIf(f, isNum, ['since'])
+  if (f.stageAt !== undefined) f.stageAt = Array.isArray(f.stageAt) ? f.stageAt.map(x => safeNum(x)) : []
   return f as unknown as Flow
 }
 
@@ -152,6 +154,7 @@ const safePanel = (v: unknown): Panel => {
   const o: Bag = isBag(v) ? v : {}
   const p: Bag = { ...o, isDoneCollapsed: o.isDoneCollapsed === true, autoOpenedFor: safeText(o.autoOpenedFor), openIds: listOf(o.openIds, isText) }
   keepIf(p, x => x === 'detail' || x === 'grouped', ['view'])
+  if (p.stageOpen !== undefined) p.stageOpen = Object.fromEntries(Object.entries(isBag(p.stageOpen) ? p.stageOpen : {}).filter(([, v]) => typeof v === 'boolean'))
   return p as unknown as Panel
 }
 
@@ -177,6 +180,7 @@ const STRINGS = {
     cost: 'Cost',
     limit: 'Usage',
     stepWord: 'step',
+    stageWord: 'Stage',
     legendWorking: 'working',
     legendWaiting: 'waiting',
     legendClash: 'two agents, same file',
@@ -261,6 +265,7 @@ const STRINGS = {
     cost: 'Стоимость',
     limit: 'Расход',
     stepWord: 'шаг',
+    stageWord: 'Этап',
     legendWorking: 'работает',
     legendWaiting: 'ждёт',
     legendClash: 'два агента, один файл',
@@ -345,6 +350,7 @@ const STRINGS = {
     cost: 'עלות',
     limit: 'שימוש',
     stepWord: 'שלב',
+    stageWord: 'שלב',
     legendWorking: 'עובד',
     legendWaiting: 'ממתין',
     legendClash: 'שני סוכנים, אותו קובץ',
@@ -506,6 +512,7 @@ const cleanInput = (raw: Bag): ProgressInput => {
           ...(Array.isArray(t.after) ? { after: t.after as number[] } : {}),
           ...(isText(t.why) ? { why: t.why } : {}),
           ...(typeof t.accepted === 'boolean' ? { accepted: t.accepted } : {}),
+          ...(isText(t.stage) ? { stage: t.stage } : {}),
         }))
     : undefined
   return {
@@ -545,7 +552,10 @@ const cleanTasks = (tasks: ProgressInput['tasks']): PlannedTask[] | undefined =>
       after: (t.after ?? []).filter(n => Number.isInteger(n) && n > 0).slice(0, MAX_AFTER),
       ...(typeof t.why === 'string' && t.why.trim() ? { why: clip(t.why.trim(), MAX_WHY) } : {}),
       ...(typeof t.accepted === 'boolean' ? { accepted: t.accepted } : {}),
+      ...stageName(t.stage),
     }))
+
+const stageName = (v: unknown): { stageLabel?: string } => (isText(v) && v.trim() ? { stageLabel: clip(v.trim(), MAX_TITLE) } : {})
 
 // `tasks` replace the list, but a call that only names tasks already in it and sets `accepted` or `why` (never a tier or
 // an order) is a patch: the model meant "mark this one accepted", not "the plan is now this one task".
@@ -564,15 +574,54 @@ const patchTasks = (current: PlannedTask[], input: ProgressInput['tasks']): Plan
       ...c,
       ...(typeof t.why === 'string' && t.why.trim() ? { why: clip(t.why.trim(), MAX_WHY) } : {}),
       ...(typeof t.accepted === 'boolean' ? { accepted: t.accepted } : {}),
+      ...stageName(t.stage),
     }
   })
 }
 
-const merge = (prev: Flow | null, input: ProgressInput): Flow => {
+// A task keeps its stage by title. Titles new to a call open one new stage per call; tasks that share a `stage` label
+// share a stage whenever they were added; a first label on a stage that has none names it.
+const labelKey = (s: string): string => norm(s) || s.toLowerCase()
+export const stageTasks = (prev: readonly PlannedTask[], tasks: readonly PlannedTask[], stageAt: readonly number[], at: number): { tasks: PlannedTask[]; stageAt: number[] } => {
+  const old = new Map(prev.map(t => [norm(t.title), t]))
+  const byLabel = new Map<string, number>()
+  const named = new Set<number>()
+  for (const t of prev) {
+    if (!t.stageLabel) continue
+    if (!byLabel.has(labelKey(t.stageLabel))) byLabel.set(labelKey(t.stageLabel), t.stage ?? 1)
+    named.add(t.stage ?? 1)
+  }
+  let last = Math.max(0, stageAt.length, ...prev.map(t => t.stage ?? 1))
+  const times = Array.from({ length: last }, (_, i) => stageAt[i] ?? 0)
+  const open = (): number => {
+    times.push(at)
+    return ++last
+  }
+  let unnamed: number | undefined
+  const out = tasks.map(t => {
+    const seen = old.get(norm(t.title))
+    const kept = seen ? (seen.stage ?? 1) : undefined
+    const given = t.stageLabel
+    let stage = given ? byLabel.get(labelKey(given)) : undefined
+    if (stage === undefined && kept !== undefined && (!given || given === seen?.stageLabel || !named.has(kept))) stage = kept
+    if (stage === undefined) stage = given ? open() : (unnamed ??= open())
+    if (given) {
+      byLabel.set(labelKey(given), stage)
+      named.add(stage)
+    }
+    const name = given ?? seen?.stageLabel
+    return { ...t, stage, ...(name ? { stageLabel: name } : {}) }
+  })
+  return { tasks: out, stageAt: times }
+}
+
+const merge = (prev: Flow | null, input: ProgressInput, at = 0): Flow => {
   // A new title means a new flow: never carry counters over from an earlier one.
   const isNew = isNewFlow(prev, input) || !prev
   const base = isNew ? blank() : { ...blank(), ...prev }
-  const tasks = (isNew ? undefined : patchTasks(base.tasks, input.tasks)) ?? cleanTasks(input.tasks) ?? base.tasks
+  const sent = (isNew ? undefined : patchTasks(base.tasks, input.tasks)) ?? cleanTasks(input.tasks)
+  const staged = sent ? stageTasks(base.tasks, sent, base.stageAt ?? [], at) : undefined
+  const tasks = staged?.tasks ?? base.tasks
   const total = Math.min(MAX_TASKS, Math.max(0, Math.round(input.total ?? (input.tasks ? tasks.length : base.total))))
   const done = Math.min(total || Infinity, Math.max(0, Math.round(input.done ?? base.done)))
   const phase = input.phase && PHASES.includes(input.phase) ? input.phase : base.phase
@@ -588,6 +637,7 @@ const merge = (prev: Flow | null, input: ProgressInput): Flow => {
     phase: input.finished ? 'close' : phase,
     isFinished: input.finished === true,
     tasks,
+    ...(staged ? { stageAt: staged.stageAt } : {}),
   }
 }
 
@@ -840,13 +890,6 @@ const plannedModel = (a: AgentRun): string => {
 const mainMark = (a: AgentRun): string => (a.mainModel ? ` · ${tr().mainModel}` : '')
 // Dropped for good once the run reports another model: it does not come back if the run returns to the main one.
 const keptMain = (main: string | undefined, model: string): string | undefined => (main && modelName(model) === modelName(main) ? main : undefined)
-
-// The compact card's short form: "Fable·high".
-const shortModel = (a: AgentRun): string => {
-  const m = (a.model ? modelName(a.model) : (TIER_MODEL[tierOf(a.type)]?.[0] ?? '')).split(' ')[0] ?? ''
-  const e = effortOf(a)
-  return m && e ? `${m}·${effortWord(e)}` : m || (e ? effortWord(e) : '')
-}
 
 // "Opus 5.5 · low" for a run, or just the model when no effort was seen.
 const runModel = (a: AgentRun): string => (a.effort ? `${modelName(a.model)} · ${effortWord(a.effort)}` : modelName(a.model))
@@ -1809,23 +1852,86 @@ export const detailLineCount = (a: AgentRun, at: number, cols: number): number =
 // The plan and the work in one list: a row per planned task in plan order (a task that has not started is
 // waiting, with what it waits for), then the agents that belong to no task. A row keeps its place while its
 // state changes, so nothing jumps.
-export type TaskRow = { n?: number; title: string; tier: string; after: number[]; a?: AgentRun; accepted?: boolean; why?: string }
+export type TaskRow = { n?: number; title: string; tier: string; after: number[]; a?: AgentRun; accepted?: boolean; why?: string; stage?: number; runs?: AgentRun[] }
+
+// Reruns of one title that followed each other are one card: the latest run, its round at least the number of runs.
+// Runs that were going at the same time stay apart. A retry takes the place of a failed run before a finished one.
+const rerunsOf = (list: readonly AgentRun[]): { a: AgentRun; runs: AgentRun[] }[] => {
+  const endOf = (a: AgentRun): number => (a.status === 'running' ? Infinity : (a.endedAt ?? a.startedAt))
+  const chains: AgentRun[][] = []
+  for (const a of [...list].sort((x, y) => x.startedAt - y.startedAt)) {
+    const free = chains.filter(c => endOf(c[c.length - 1]) <= a.startedAt)
+    const rank = (c: AgentRun[]): number => Number(c[c.length - 1].status === 'failed')
+    const into = free.sort((x, y) => rank(y) - rank(x) || endOf(y[y.length - 1]) - endOf(x[x.length - 1]))[0]
+    if (into) into.push(a)
+    else chains.push([a])
+  }
+  return chains.map(runs => {
+    const latest = runs[runs.length - 1]
+    return { a: runs.length > 1 ? { ...latest, round: Math.max(latest.round, runs.length) } : latest, runs }
+  })
+}
+
+// The stage an agent with no task belongs to: the one that appeared last before it started. Of stages that appeared in one
+// call, the last whose own tasks had begun by then, else the first of them.
+const stageAtStart = (f: Flow, a: AgentRun, begun: ReadonlyMap<number, number>): number | undefined => {
+  const all = [...new Set((f.tasks ?? []).map(t => t.stage ?? 1))].sort((x, y) => x - y)
+  const since = (k: number): number => f.stageAt?.[k - 1] ?? 0
+  const before = all.filter(k => since(k) <= a.startedAt)
+  if (!before.length) return all[0]
+  const newest = Math.max(...before.map(since))
+  const tied = before.filter(k => since(k) === newest)
+  return tied.filter(k => (begun.get(k) ?? Infinity) <= a.startedAt).pop() ?? tied[0]
+}
+
 export const taskRowsOf = (f: Flow | null, list: AgentRun[]): TaskRow[] => {
   const tasks = f ? (f.tasks ?? []) : []
   const used = new Set<string>()
   const rows: TaskRow[] = []
+  const begun = new Map<number, number>()
   tasks.forEach((t, i) => {
     const mine = list.filter(a => norm(a.description) === norm(t.title))
+    const stage = t.stage ?? 1
     // A finished job keeps its plan, minus tasks that never started.
     const accepted = { ...(t.accepted === undefined ? {} : { accepted: t.accepted }), ...(t.why ? { why: t.why } : {}) }
-    if (!mine.length && !f?.isFinished) rows.push({ n: i + 1, title: t.title, tier: t.tier, after: t.after, ...accepted })
+    if (!mine.length && !f?.isFinished) rows.push({ n: i + 1, title: t.title, tier: t.tier, after: t.after, stage, ...accepted })
     for (const a of mine) {
       used.add(a.id)
-      rows.push({ n: i + 1, title: t.title, tier: t.tier, after: t.after, a, ...accepted })
+      begun.set(stage, Math.min(begun.get(stage) ?? Infinity, a.startedAt))
     }
+    for (const c of rerunsOf(mine)) rows.push({ n: i + 1, title: t.title, tier: t.tier, after: t.after, stage, a: c.a, runs: c.runs, ...accepted })
   })
-  for (const a of list) if (!used.has(a.id)) rows.push({ title: a.description || a.type, tier: tierOf(a.type), after: [], a })
+  // Agents with no task, in the order they came; reruns merge within their stage.
+  const alike = new Map<string, { stage?: number; runs: AgentRun[] }>()
+  for (const a of list) {
+    if (used.has(a.id)) continue
+    const stage = f && tasks.length ? stageAtStart(f, a, begun) : undefined
+    const title = norm(a.description)
+    const key = title ? `${stage}:${title}` : `id:${a.id}`
+    const group = alike.get(key)
+    if (group) group.runs.push(a)
+    else alike.set(key, { stage, runs: [a] })
+  }
+  const order = new Map(list.map((a, i) => [a.id, i]))
+  const loose = [...alike.values()].flatMap(g => rerunsOf(g.runs).map(c => ({ ...c, stage: g.stage })))
+  loose.sort((x, y) => (order.get(x.runs[0].id) ?? 0) - (order.get(y.runs[0].id) ?? 0))
+  for (const { a, runs, stage } of loose) rows.push({ title: a.description || a.type, tier: tierOf(a.type), after: [], a, runs, ...(stage === undefined ? {} : { stage }) })
   return rows
+}
+
+// The stages of the plan that have cards, oldest first. A stage closes by itself once a later one exists and nothing in it
+// is running, waiting or failed; what the user opened or closed stays that way.
+export type Stage = { key: string; name: string; rows: TaskRow[]; done: number; total: number; isOpen: boolean }
+export const stagesOf = (f: Flow | null, rows: readonly TaskRow[], toggled: Record<string, boolean> = {}): Stage[] => {
+  const numbers = [...new Set([...(f?.tasks ?? []).map(t => t.stage ?? 1), ...rows.map(r => r.stage ?? 1)])].sort((x, y) => x - y)
+  const filled = numbers.map((k, i) => ({ k, i, mine: rows.filter(r => (r.stage ?? 1) === k) })).filter(x => x.mine.length)
+  const runs = rows.flatMap(r => (r.a ? [r.a] : []))
+  return filled.map(({ k, i, mine }, at) => {
+    const key = `${k}@${f?.stageAt?.[k - 1] ?? 0}`
+    const busy = mine.some(r => !r.a || r.a.status === 'running' || (r.a.status === 'failed' && !isSuperseded(r.a, runs)))
+    const name = (f?.tasks ?? []).find(t => (t.stage ?? 1) === k && t.stageLabel)?.stageLabel ?? `${tr().stageWord} ${i + 1}`
+    return { key, name, rows: mine, done: mine.filter(r => r.a?.status === 'done').length, total: mine.length, isOpen: toggled[key] ?? (at === filled.length - 1 || busy) }
+  })
 }
 
 // The cards that get a Details button: every run, or when there are many the open ones, then running, then failed, up to MAX_DETAIL_ROWS.
@@ -1865,14 +1971,15 @@ export const layersOf = (rows: readonly TaskRow[]): number[] => {
   return planned.map(d => (d >= 0 ? d : last >= 0 ? last + 1 : 0))
 }
 
-// The engine refuses a drawing past 128 KB, so a very long plan shows the cards that matter most (the ones not done
+// The engine refuses an Svg past 131072 characters, so a long stage shows the cards that matter most (the ones not done
 // yet, in plan order) and counts the rest.
-// A costume crab is up to 9 KB of drawing, a plain one under 1 KB: costumes up to FULL_CRABS cards.
-export const MAX_CARDS = 40
-// The rows that get a card, and so a Details button: all of them, or past MAX_CARDS the ones not done yet first, in plan order.
-export const shownRowsOf = (all: readonly TaskRow[]): TaskRow[] => {
-  if (all.length <= MAX_CARDS) return [...all]
-  const keep = new Set([...all.keys()].sort((x, y) => Number(all[x].a?.status === 'done') - Number(all[y].a?.status === 'done') || x - y).slice(0, MAX_CARDS))
+// A costume crab is up to 9 KB of drawing, a plain one under 1 KB: costumes while the whole run has FULL_CRABS cards or fewer.
+export const MAX_CARDS = 24
+export const SVG_LIMIT = 131_072
+// The rows that get a card, and so a Details button: all of them, or past the cap the ones not done yet first, in plan order.
+export const shownRowsOf = (all: readonly TaskRow[], cap = MAX_CARDS): TaskRow[] => {
+  if (all.length <= cap) return [...all]
+  const keep = new Set([...all.keys()].sort((x, y) => Number(all[x].a?.status === 'done') - Number(all[y].a?.status === 'done') || x - y).slice(0, cap))
   return all.filter((_, i) => keep.has(i))
 }
 // A title that does not fit on one line takes two, broken at a space; the second line is cut with an ellipsis.
@@ -1887,15 +1994,16 @@ export const titleLines = (text: string, size: number, maxW: number): string[] =
   return first ? [first, fitText(text.slice(first.length).trim(), size, maxW)] : [fitText(text, size, maxW)]
 }
 export const FULL_CRABS = 9
-export const planSvg = (W: number, all: readonly TaskRow[], at: number): { source: string; height: number } => {
+// What a stage's drawing takes from the whole run: costumes, crab colours, files two agents share and the legend.
+export type PlanOptions = { cap?: number; rich?: boolean; tintFrom?: number; collisions?: Collision[]; legend?: boolean; seen?: ReadonlySet<string> }
+export const planSvg = (W: number, all: readonly TaskRow[], at: number, o: PlanOptions = {}): { source: string; height: number; seen: Set<string> } => {
   const s = tr()
-  const rows = shownRowsOf(all)
+  const rows = shownRowsOf(all, o.cap)
   const omitted = all.length - rows.length
   const wide = W - GP * 2
-  const compact = rows.length > 24
-  const rich = rows.length <= FULL_CRABS
+  const rich = o.rich ?? rows.length <= FULL_CRABS
   const cardLabel = (r: TaskRow): string => `${r.n ? `${r.n}. ` : ''}${r.title}`
-  const base = compact ? 100 : 150
+  const base = 164
   const layers = layersOf(rows)
   const widest = Math.max(1, ...[...new Set(layers)].map(l => layers.filter(x => x === l).length))
   const perRow = Math.max(1, Math.floor((wide + CARD_GAP) / (base + CARD_GAP)))
@@ -1903,11 +2011,11 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number): { sourc
   const cw = Math.min(260, Math.floor((wide - (cols - 1) * CARD_GAP) / cols))
   const depth = Math.max(0, ...layers)
   // Cards are taller when some title needs two lines (decided from the titles, so it does not change while the job runs).
-  const two = !compact && rows.some(r => textWidth(cardLabel(r), 12) > cw - 64)
+  const two = rows.some(r => textWidth(cardLabel(r), 12) > cw - 64)
   // The orchestrator's reason for the tier gets a line of its own when any card has one (decided from the plan, so cards do not resize).
   const whyOf = (r: TaskRow): string => r.a?.why ?? r.why ?? ''
-  const hasWhy = !compact && rows.some(r => whyOf(r))
-  const ch = compact ? 46 : (two ? 82 : 70) + (hasWhy ? 14 : 0)
+  const hasWhy = rows.some(r => whyOf(r))
+  const ch = (two ? 82 : 70) + (hasWhy ? 14 : 0)
   const place = new Map<number, { x: number; y: number }>()
   let y = 6
   for (let l = 0; l <= depth; l++) {
@@ -1922,14 +2030,14 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number): { sourc
   const cards: string[] = []
   // Files two working agents both touched: a red dashed line between their cards and a mark on each.
   const hits = new Map<number, string[]>()
-  for (const c of collisionsOf(rows.flatMap(r => (r.a ? [r.a] : []))).slice(0, 10)) {
+  for (const c of (o.collisions ?? collisionsOf(rows.flatMap(r => (r.a ? [r.a] : [])))).slice(0, 10)) {
     const ia = rows.findIndex(r => r.a?.id === c.a.id)
     const ib = rows.findIndex(r => r.a?.id === c.b.id)
+    for (const i of [ia, ib]) if (i >= 0) hits.set(i, [...(hits.get(i) ?? []), c.file])
     const pa = place.get(ia)
     const pb = place.get(ib)
+    // Cards in two stages are two drawings: both carry the mark, with no line between them.
     if (!pa || !pb) continue
-    hits.set(ia, [...(hits.get(ia) ?? []), c.file])
-    hits.set(ib, [...(hits.get(ib) ?? []), c.file])
     edges.push(`<line x1="${mx(W, pa.x + cw / 2)}" y1="${pa.y + ch / 2}" x2="${mx(W, pb.x + cw / 2)}" y2="${pb.y + ch / 2}" stroke="${C_FAIL}" stroke-width="2.4" stroke-dasharray="6 4" opacity="0.9"/>`)
   }
   // A failed run that a later run of the same task (same title) followed has been retried: it stays as a faded card.
@@ -1979,32 +2087,30 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number): { sourc
     // Which model does the task: the one that ran it, or the one it is planned for, with its effort ("Sonnet 5.5 · low").
     const modelText = a ? `${plannedModel(a) ? `${s.ranAs} ` : ''}${cardModel(a)}${mainMark(a)}` : tierModel(tier)
     // The pulse, on the model line: calls in the last five minutes, a bar per half minute; a flat line says nothing is happening.
-    const pulseOn = !!a && a.status === 'running' && !compact
+    // The model has the whole line; the pulse takes what is left of it, the newest bars, and under four of them it is left out.
+    const room = Math.max(30, cw - 50)
+    // Model and effort are never cut: a line that is too long gives up "ran as" first, then writes "main model" as "*"; the hover keeps all of it.
+    const shortLine = [modelText, ...(a ? [`${cardModel(a)}${mainMark(a)}`, `${cardModel(a)}${a.mainModel ? '*' : ''}`, `${cardModel(a).replace(' · ', '·')}${a.mainModel ? '*' : ''}`, `${cardModel(a).replace(/(?: [\d.]+)? · /, '·')}${a.mainModel ? '*' : ''}`] : [])]
+    const modelLine = shortLine.find(t => textWidth(t, 11.5) <= room) ?? shortLine[shortLine.length - 1]
+    const bars = a?.status === 'running' ? Math.min(10, Math.floor((room - textWidth(modelLine, 11.5) - 6) / 5)) : 0
+    const pulseOn = bars >= 4
     const spark = (() => {
       if (!a || !pulseOn) return ''
       const base = to.y + (two ? 65 : 52)
       const on: string[] = []
       const off: string[] = []
-      pulseOf(a.ticks, at).forEach((n, k) => {
+      pulseOf(a.ticks, at).slice(-bars).forEach((n, k) => {
         const h = n ? Math.min(10, 3 + n * 2.5) : 1.5
-        ;(n ? on : off).push(`M${mx(W, to.x + cw - 64 + k * 5, 3)} ${base - h}h3v${h}h-3z`)
+        ;(n ? on : off).push(`M${mx(W, to.x + cw - 4 - (bars - k) * 5, 3)} ${base - h}h3v${h}h-3z`)
       })
       return `<g><title>${xml(s.pulse)}</title><path class="k" d="${off.join('')}"/><path fill="${edge}" d="${on.join('')}"/></g>`
     })()
-    // The compact card has no model line: its model and effort ride at the end of the status line, which gives way to them.
-    // The main-model mark follows it where the whole of both fits; on a narrower card the hover text carries it.
-    const subRoom = Math.max(30, cw - 50)
-    const marked = compact && a ? `${shortModel(a)}${mainMark(a)}` : ''
-    // Where only the short model fits, a small "*" after it stands for the mark; the full text stays in the hover title.
-    const subTail = !compact || !a ? '' : textWidth(marked, 11.5) <= subRoom ? marked : a.mainModel && textWidth(`${shortModel(a)} *`, 11.5) <= subRoom ? `${shortModel(a)} *` : shortModel(a)
-    const tailRoom = subRoom - textWidth(` · ${subTail}`, 11.5)
-    const subShown = !subTail ? fitText(sub, 11.5, subRoom) : sub && tailRoom >= 24 ? `${fitText(sub, 11.5, tailRoom)} · ${subTail}` : subTail
-    const subText = T(W, 'm', to.x + 44, to.y + (compact ? 33 : two ? 48 : 35), 11.5, 400, subShown, 'start')
-    const subSvg = compact && a?.mainModel ? `<g><title>${xml(`${cardModel(a)}${mainMark(a)}`)}</title>${subText}</g>` : subText
-    const model = compact ? '' : T(W, 'm', to.x + 44, to.y + (two ? 64 : 51), 11.5, 500, fitText(modelText, 11.5, Math.max(30, cw - 50 - (pulseOn ? 62 : 0))), 'start')
-    const why = !compact && whyOf(r) ? T(W, 'm', to.x + 44, to.y + (two ? 77 : 64), 10.5, 400, fitText(whyOf(r), 10.5, Math.max(30, cw - 50)), 'start') : ''
+    const subText = T(W, 'm', to.x + 44, to.y + (two ? 48 : 35), 11.5, 400, fitText(sub, 11.5, room), 'start')
+    const modelDrawn = T(W, 'm', to.x + 44, to.y + (two ? 64 : 51), 11.5, 500, fitText(modelLine, 11.5, room), 'start')
+    const model = modelLine === modelText ? modelDrawn : `<g><title>${xml(modelText)}</title>${modelDrawn}</g>`
+    const why = whyOf(r) ? T(W, 'm', to.x + 44, to.y + (two ? 77 : 64), 10.5, 400, fitText(whyOf(r), 10.5, Math.max(30, cw - 50)), 'start') : ''
     // A card that may be looping gets an amber mark under its crab; the words are in its hover text.
-    const loopMark = loop && !compact
+    const loopMark = loop
       ? `<g><title>${xml(`${s.looping} ${loop.kind === 'failed' ? s.sameFailed : s.sameFile} ×${loop.n}. ${s.loopHint}`)}</title><rect x="${mx(W, to.x + 8, 30)}" y="${to.y + ch - 20}" width="30" height="15" rx="7.5" fill="${C_CHECK}"/>${T(W, 't', to.x + 13, to.y + ch - 8.5, 10.5, 800, `↻${loop.n}`, 'start', ' style="fill:#1f1f1f"')}</g>`
       : ''
     // The bar along the bottom says how far: full when done or failed, partial while the agent reports steps; otherwise nothing to say.
@@ -2018,16 +2124,18 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number): { sourc
     const clashDot = clash ? `<circle cx="${mx(W, to.x + 8, 0)}" cy="${to.y + 8}" r="7.5" fill="${C_FAIL}"/>${T(W, 't', to.x + 5, to.y + 12, 11, 800, '!', 'start', ' style="fill:#fff"')}` : ''
     if (!superseded) seen.add(status)
     if (clash) seen.add('clash')
-    if (loop && !compact) seen.add('loop')
+    if (loop) seen.add('loop')
     if (pulseOn) seen.add('pulse')
     cards.push(`<g${dim}>${clashTitle}<rect class="tile" x="${mx(W, to.x, cw)}" y="${to.y}" width="${cw}" height="${ch}" rx="8"/>
 <rect x="${mx(W, to.x, cw)}" y="${to.y}" width="${cw}" height="${ch}" rx="8" fill="none" stroke="${edge}" stroke-width="${status === 'planned' ? 1 : 1.6}"${status === 'planned' ? ' stroke-dasharray="4 3"' : ''}/>
-${rowCrab(W, to.x + 6, to.y + Math.round((ch - 31) / 2) - 2, rich ? cardCostume(r.title, a ? a.type : r.tier, a ? costumeOf(a.type) : tier) : 'other', !a, status === 'running').replaceAll('#D97757', CRAB_TINTS[i % CRAB_TINTS.length])}
-${(compact ? [fitText(cardLabel(r), 12, Math.max(30, cw - 64))] : titleLines(cardLabel(r), 12, Math.max(30, cw - 64)).slice(0, 2)).map((line, k) => T(W, 't', to.x + 44, to.y + (compact ? 19 : 20) + k * 13, 12, 600, line, 'start')).join('')}
-${subSvg}${model}${why}${spark}${loopMark}${bar}
+${rowCrab(W, to.x + 6, to.y + Math.round((ch - 31) / 2) - 2, rich ? cardCostume(r.title, a ? a.type : r.tier, a ? costumeOf(a.type) : tier) : 'other', !a, status === 'running').replaceAll('#D97757', CRAB_TINTS[(i + (o.tintFrom ?? 0)) % CRAB_TINTS.length])}
+${titleLines(cardLabel(r), 12, Math.max(30, cw - 64)).slice(0, 2).map((line, k) => T(W, 't', to.x + 44, to.y + 20 + k * 13, 12, 600, line, 'start')).join('')}
+${subText}${model}${why}${spark}${loopMark}${bar}
 ${statusMark(mx(W, to.x + cw - 12), to.y + 12, status === 'stalled' ? 'planned' : status, edge)}${clashDot}</g>`)
   })
   // What the marks on the cards mean: only the ones that are on the screen now.
+  const own = new Set(seen)
+  for (const k of o.seen ?? []) seen.add(k)
   const legend: { icon: string; text: string }[] = []
   const mark = (status: string, color: string) => statusMark(0, 0, status, color)
   if (seen.has('running')) legend.push({ icon: mark('running', C_RUN), text: s.legendWorking })
@@ -2041,7 +2149,7 @@ ${statusMark(mx(W, to.x + cw - 12), to.y + 12, status === 'stalled' ? 'planned' 
   if (seen.has('pulse')) legend.push({ icon: `<path fill="${C_RUN}" d="M-7 4h2.4v-3h-2.4zM-3.6 4h2.4v-7h-2.4zM-0.2 4h2.4v-5h-2.4zM3.2 4h2.4v-9h-2.4z"/>`, text: s.legendPulse })
   let legendSvg = ''
   let legendH = 0
-  if (!compact && legend.length) {
+  if (o.legend !== false && legend.length) {
     let lx = GP
     let ly = height - (omitted ? 22 : 0) + 4
     for (const item of legend) {
@@ -2057,7 +2165,32 @@ ${statusMark(mx(W, to.x + cw - 12), to.y + 12, status === 'stalled' ? 'planned' 
   }
   height += legendH
   const more = omitted ? T(W, 's', GP, height - 8, 12, 400, `+${omitted} ${agentsWord(omitted)}`, 'start') : ''
-  return { source: svg(W, height, `${edges.join('')}${cards.join('\n')}${legendSvg}${more}`), height }
+  return { source: svg(W, height, `${edges.join('')}${cards.join('\n')}${legendSvg}${more}`), height, seen: own }
+}
+
+// The open stages' drawings, null for a closed one. Each is its own Svg and held to the engine's limit by itself: plain
+// crabs first, then fewer cards. The marks of every drawing share one legend, under the last of them.
+export type StageDrawing = { cap: number; source: string; height: number }
+export const stageDrawings = (W: number, stages: readonly Stage[], all: readonly TaskRow[], at: number): (StageDrawing | null)[] => {
+  const collisions = collisionsOf(all.flatMap(r => (r.a ? [r.a] : [])))
+  const last = stages.map(g => g.isOpen).lastIndexOf(true)
+  const seen = new Set<string>()
+  return stages.map((g, i) => {
+    if (!g.isOpen) return null
+    const tintFrom = stages.slice(0, i).reduce((n, q) => n + q.total, 0)
+    // Costumes are decided on the whole run.
+    let rich = all.length <= FULL_CRABS
+    let cap = Math.min(MAX_CARDS, g.total)
+    const draw = () => planSvg(W, g.rows, at, { rich, collisions, cap, tintFrom, legend: i === last, seen: i === last ? seen : undefined })
+    let d = draw()
+    while (d.source.length > SVG_LIMIT && (rich || cap > 1)) {
+      if (rich) rich = false
+      else cap = Math.floor(cap * 0.75)
+      d = draw()
+    }
+    for (const k of d.seen) seen.add(k)
+    return { cap, source: d.source, height: d.height }
+  })
 }
 
 // --- desktop drawings of the grouped view.
@@ -2156,9 +2289,10 @@ export const statusSvg = (
   runUse = '',
   note = '',
   cache: number | null = null,
+  counted: AgentRun[] = list,
 ): { source: string; height: number } => {
   const s = tr()
-  const tl = tally(list)
+  const tl = tally(counted)
   const t = totals(list, at)
   const wide = W - GP * 2
   const lt = limitTile(lim, nowMs)
@@ -2397,6 +2531,7 @@ async function adoptRetry($: EngineInterface, agentId: string, model: string, at
   const info = agents.find(i => i.id === agentId)
   const key = norm(info?.description ?? '')
   if (!info || !key) return false
+  const f = await readFlow($)
   let changed = false
   await updateRows($, list => {
     changed = false
@@ -2431,7 +2566,7 @@ async function adoptRetry($: EngineInterface, agentId: string, model: string, at
       ...(twin.why ? { why: twin.why } : {}),
       ...(twin.prompt ? { prompt: twin.prompt } : {}),
     }
-    return capRows([...list.map(a => (dead.includes(a) ? asGone(a) : a)), run])
+    return capRows([...list.map(a => (dead.includes(a) ? asGone(a) : a)), run], f)
   })
   return changed
 }
@@ -2549,11 +2684,18 @@ const continued = (prior: RunFlags, run: AgentRun, f: Flow | null, at: number): 
   }
 }
 
-// Over MAX_ROWS the oldest finished rows go first; a running agent is never dropped.
+// Over MAX_ROWS the oldest finished rows go first; a running agent is never dropped. The latest run of each task in the
+// plan goes last of all: without it a finished task would read as waiting again and reopen its stage.
 const MAX_ROWS = 200
-export const capRows = (list: AgentRun[]): AgentRun[] => {
-  let over = list.length - MAX_ROWS
-  return over <= 0 ? list : list.filter(a => (a.status === 'running' || over-- <= 0))
+export const capRows = (list: AgentRun[], f: Flow | null = null): AgentRun[] => {
+  const over = list.length - MAX_ROWS
+  if (over <= 0) return list
+  const planned = new Set((f?.tasks ?? []).map(t => norm(t.title)))
+  const latest = new Map(list.filter(a => planned.has(norm(a.description))).map(a => [norm(a.description), a]))
+  const held = new Set(latest.values())
+  const ended = list.filter(a => a.status !== 'running')
+  const dropped = new Set([...ended.filter(a => !held.has(a)), ...ended.filter(a => held.has(a))].slice(0, over))
+  return list.filter(a => !dropped.has(a))
 }
 
 export const register: Register = (on, options) => {
@@ -2601,6 +2743,7 @@ export const register: Register = (on, options) => {
                 tier: { type: 'string', enum: [...TIERS], description: 'Always give it when planning; leave it out only when patching `accepted` or `why`.' },
                 after: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the tasks this one waits for.' },
                 why: { type: 'string', description: 'One short sentence: why this tier fits the task (shown to the user as your reason).' },
+                stage: { type: 'string', description: 'Optional short stage name: tasks with the same name are shown together under it, whenever they are added. Without it, tasks added by a later call form a new stage.' },
                 accepted: { type: 'boolean', description: 'Set true when you accept the task after review, false when you return it for rework. Once any task has it, the bar counts the accepted ones.' },
               },
               required: ['title'],
@@ -2729,7 +2872,8 @@ export const register: Register = (on, options) => {
         await update($, runBase, () => base)
       }
     }
-    const next = await updateFlow($, p => merge(p, input))
+    const calledAt = await $.clock.now().catch(() => 0)
+    const next = await updateFlow($, p => merge(p, input, calledAt))
     // The band above the prompt read `flow` while it was empty and drew nothing; ask for a redraw so it
     // appears with the plan, not after the next message.
     try {
@@ -2905,7 +3049,7 @@ export const register: Register = (on, options) => {
         ...(brief ? { prompt: brief } : {}),
       }
       const row = prior ? continued(prior, run, current, at) : run
-      return capRows([...list.filter(a => a !== prior && a.id !== run.id), row])
+      return capRows([...list.filter(a => a !== prior && a.id !== run.id), row], current)
     })
     await update($, now, () => at)
     if (!isPipelineAgent(e.subagentType)) await ensureImplicit($, at)
@@ -3058,6 +3202,21 @@ export const register: Register = (on, options) => {
     // The grouped view has its own switch, closed by default: its point is to avoid the long list.
     const isGroupedView = p.view ? p.view === 'grouped' : isGrouped(list.length)
     const taskRows = taskRowsOf(f, list)
+    // With more than one stage each has a header that opens and closes it; one stage is drawn as it is.
+    const stages = stagesOf(f, taskRows, p.stageOpen)
+    const isStaged = stages.length > 1
+    const stageHeader = (g: Stage, cut: (text: string) => string) => (
+      <Button
+        key={`stage-${g.key}`}
+        label={cut(`${g.isOpen ? '▾' : isRtl() ? '◂' : '▸'} ${clip(g.name, 48)} · ${g.done}/${g.total}`)}
+        plain
+        onPress={() =>
+          updatePanel($, prev => ({ ...prev, stageOpen: Object.fromEntries([...Object.entries(prev.stageOpen ?? {}).filter(([k]) => k !== g.key), [g.key, !g.isOpen] as const].slice(-MAX_OPEN)) }))
+        }
+      />
+    )
+    const planAlt = (rows: readonly TaskRow[]) =>
+      rows.map(r => `${r.n ? `${r.n}. ` : ''}${r.title}: ${r.a ? (r.a.status === 'running' ? s.isRunning : r.a.status === 'failed' ? (isLimited(r.a) ? s.limitWord : isStopped(r.a) ? s.stoppedWord : s.failed) : s.isFinished) : s.isPlanned}`).join('; ')
     const finClosed = isGroupedView ? !p.isFinishedOpen : p.isDoneCollapsed
     const toggleDone = (
       <Button
@@ -3104,12 +3263,26 @@ export const register: Register = (on, options) => {
       // In Hebrew the column hugs the right edge: buttons right-aligned.
       const align = isRtl() ? 'flex-end' : undefined
       // The plan and the work as one picture: a card per task with arrows from what it waits for.
-      const top = statusSvg(W, list, at, title, taskRows.length, lim, nowMs, runUse, f?.note ?? '', cache)
-      const plan = taskRows.length ? planSvg(W, taskRows, at) : null
+      const top = statusSvg(W, list, at, title, taskRows.length, lim, nowMs, runUse, f?.note ?? '', cache, taskRows.flatMap(r => (r.a ? [r.a] : [])))
+      const plan = taskRows.length && !isStaged ? planSvg(W, taskRows, at) : null
+      const drawings = isStaged ? stageDrawings(W, stages, taskRows, at) : []
       // The Details buttons and the open blocks are under the picture: the grid grows with them.
-      const cardRows = detailRowsOf(shownRowsOf(taskRows), openOf(p))
+      const withCard = isStaged ? stages.flatMap((g, i) => (drawings[i] ? shownRowsOf(g.rows, drawings[i]!.cap) : [])) : shownRowsOf(taskRows)
+      const cardRows = detailRowsOf(withCard, openOf(p))
       const detailsH = cardRows.reduce((h, r) => h + LINE_H + (r.a && isOpen(p, r.a) ? detailLineCount(r.a, at, e.props.bodyColumns || 40) * LINE_H : 0), 0)
-      const gridH = top.height + (isEmpty ? LINE_H : 0) + (plan?.height ?? 0) + detailsH
+      const stagesH = isStaged ? drawings.reduce((h, d) => h + LINE_H + (d?.height ?? 0), 0) : 0
+      const gridH = top.height + (isEmpty ? LINE_H : 0) + (plan?.height ?? 0) + stagesH + detailsH
+      const stageBlock = (g: Stage, i: number) => {
+        const d = drawings[i]
+        const mine = new Set(g.rows.flatMap(r => (r.a ? [r.a.id] : [])))
+        return (
+          <Box key={`stagebox-${g.key}`} flexDirection="column" alignItems={align}>
+            {stageHeader(g, t => t)}
+            {d && <Svg source={d.source} alt={planAlt(g.rows)} width={W} height={d.height} />}
+            {d && cardRows.filter(r => mine.has(r.a!.id)).map(cardRow)}
+          </Box>
+        )
+      }
       return (
         <Box flexDirection="column">
           {/* The grid sizes the pane; the content is placed over it, as an
@@ -3120,15 +3293,8 @@ export const register: Register = (on, options) => {
           <Box flexDirection="column" position="absolute" top={0} left={0} right={0} alignItems={align}>
             <Svg source={top.source} alt={`${title || s.pane}: ${summary}`} width={W} height={top.height} />
             {isEmpty && <Text dimColor>{s.empty}</Text>}
-            {plan && (
-              <Svg
-                source={plan.source}
-                alt={taskRows.map(r => `${r.n ? `${r.n}. ` : ''}${r.title}: ${r.a ? (r.a.status === 'running' ? s.isRunning : r.a.status === 'failed' ? (isLimited(r.a) ? s.limitWord : isStopped(r.a) ? s.stoppedWord : s.failed) : s.isFinished) : s.isPlanned}`).join('; ')}
-                width={W}
-                height={plan.height}
-              />
-            )}
-            {cardRows.map(cardRow)}
+            {plan && <Svg source={plan.source} alt={planAlt(taskRows)} width={W} height={plan.height} />}
+            {isStaged ? stages.map(stageBlock) : cardRows.map(cardRow)}
           </Box>
         </Box>
       )
@@ -3137,7 +3303,9 @@ export const register: Register = (on, options) => {
     // Terminal: the same content in text rows.
     const cols = Math.max(24, e.props.bodyColumns || 40)
     const barW = Math.max(6, Math.min(20, cols - 34))
-    const row = (a: AgentRun) => {
+    // `isRoundFirst`: a card of merged reruns names its round in front, where a narrow pane cannot cut it off.
+    const row = (a: AgentRun, isRoundFirst = false) => {
+      const round = a.round > 1 ? `${s.round} ${a.round}` : ''
       const tier = tierOf(a.type)
       const color = colorOf(tier)
       const ctx = ctxOf(a)
@@ -3155,8 +3323,9 @@ export const register: Register = (on, options) => {
           </Box>
           <Text dimColor wrap="truncate-end">
             {'  '}
+            {round && isRoundFirst ? `${round} · ` : ''}
             {tier === 'other' ? a.type : tierWord(tier)} · {model}
-            {a.round > 1 ? ` · ${s.round} ${a.round}` : ''}
+            {round && !isRoundFirst ? ` · ${round}` : ''}
           </Text>
           <Text wrap="truncate-end">
             {'  '}
@@ -3172,14 +3341,81 @@ export const register: Register = (on, options) => {
       )
     }
 
-    // Grouped terminal view: one text line per stage; every line is cut to the columns.
+    const plannedRow = (pl: { n?: number; title: string; tier: string; after: number[] }) => {
+      const tier = pl.tier in TIER_COLOR ? pl.tier : 'other'
+      return (
+        <Box key={`plan-${pl.n}`} flexDirection="column" marginBottom={1}>
+          <Text dimColor wrap="truncate-end">
+            <Text color={colorOf(tier)}>▢</Text> {pl.n}. {pl.title} ◷
+          </Text>
+          <Text dimColor wrap="truncate-end">
+            {'  '}
+            {tierWord(tier)} · {tierModel(tier)}
+            {pl.after.length ? ` · ${s.after} ${pl.after.join(', ')}` : ''}
+          </Text>
+        </Box>
+      )
+    }
+
+    // The plan's stages in text: a header line each, and under an open one its running, finished and waiting cards.
+    const stagedRows = () =>
+      stages.map(g => {
+        const started = g.rows.flatMap(r => (r.a ? [r.a] : [])).reverse()
+        return (
+          <Box key={`stagebox-${g.key}`} flexDirection="column">
+            {stageHeader(g, t => fitCols(t, cols))}
+            {g.isOpen && [...started.filter(a => a.status === 'running'), ...started.filter(a => a.status !== 'running')].map(a => row(a, true))}
+            {g.isOpen && g.rows.filter(r => !r.a).map(plannedRow)}
+          </Box>
+        )
+      })
+
+    // Grouped terminal view: one text line per label prefix; every line is cut to the columns.
     const groupedTerminal = () => {
       const tl = tally(list)
       const mix = modelMix(list)
       const cut = (text: string) => fitCols(text, cols)
-      const stages = groupAgents(list)
-      const nameW = Math.min(14, Math.max(...stages.map(g => wideLen(g.key === 'other' ? tierWord('other') : g.key))))
-      const running = list.filter(a => a.status === 'running').sort((a, b) => b.startedAt - a.startedAt)
+      const groups = groupAgents(list)
+      const nameW = Math.min(14, Math.max(...groups.map(g => wideLen(g.key === 'other' ? tierWord('other') : g.key))))
+      // The group lines of some agents, then the newest of them still running.
+      const groupLines = (mine: AgentRun[]) => {
+        const running = mine.filter(a => a.status === 'running').sort((a, b) => b.startedAt - a.startedAt)
+        return (
+          <Box flexDirection="column">
+            {groupAgents(mine).map(g => {
+              const name = g.key === 'other' ? tierWord('other') : g.key
+              const counts = countsText(g)
+              const glyph = g.running ? '●' : g.failed ? '✗' : g.limited || g.stopped ? '⏸' : '✓'
+              const used = 2 + nameW + 1 + 1 + wideLen(counts)
+              const bw = Math.max(0, Math.min(16, cols - used - 1))
+              const filled = Math.round((bw * (g.agents.length - g.running)) / g.agents.length)
+              const bar = bw >= 4 ? `${'█'.repeat(filled)}${'░'.repeat(bw - filled)} ` : ''
+              return (
+                <Text key={g.key} dimColor={!g.running} wrap="truncate-end">
+                  {cut(`${glyph} ${padCols(fitCols(name, nameW), nameW)} ${bar}${counts}`)}
+                </Text>
+              )
+            })}
+            {running.slice(0, 4).map(a => (
+              <Text key={a.id} wrap="truncate-end">
+                {cut(`● ${a.description || a.type}  ${cardModel(a)} · ${fmtTokens(a.tokens)} · ${fmtTime(elapsed(a, at))}`)}
+              </Text>
+            ))}
+            {running.length > 4 && <Text dimColor>{cut(`+${running.length - 4} ${s.moreRunning}`)}</Text>}
+          </Box>
+        )
+      }
+      const stageLines = () =>
+        stages.map(g => {
+          const waiting = g.rows.filter(r => !r.a).length
+          return (
+            <Box key={`stagebox-${g.key}`} flexDirection="column">
+              {stageHeader(g, cut)}
+              {g.isOpen && groupLines(g.rows.flatMap(r => r.runs ?? []))}
+              {g.isOpen && waiting > 0 && <Text dimColor>{cut(`◷ ${s.planned} · ${waiting}`)}</Text>}
+            </Box>
+          )
+        })
       return (
         <Box flexDirection="column" marginTop={1}>
           <Text wrap="truncate-end">
@@ -3193,26 +3429,7 @@ export const register: Register = (on, options) => {
           <Text dimColor wrap="truncate-end">
             {cut(mix.rows.map(r => `${clip(r.name, MODEL_NAME_MAX)} ${r.agents} · ${fmtTokens(r.tokens)}`).join('  ') + (mix.isMixed && mix.top ? `  ${mix.top.pct}% ${s.shareOn} ${clip(mix.top.name.split(' ')[0] ?? '', 14)}` : ''))}
           </Text>
-          {stages.map(g => {
-            const name = g.key === 'other' ? tierWord('other') : g.key
-            const counts = countsText(g)
-            const glyph = g.running ? '●' : g.failed ? '✗' : g.limited || g.stopped ? '⏸' : '✓'
-            const used = 2 + nameW + 1 + 1 + wideLen(counts)
-            const bw = Math.max(0, Math.min(16, cols - used - 1))
-            const filled = Math.round((bw * (g.agents.length - g.running)) / g.agents.length)
-            const bar = bw >= 4 ? `${'█'.repeat(filled)}${'░'.repeat(bw - filled)} ` : ''
-            return (
-              <Text key={g.key} dimColor={!g.running} wrap="truncate-end">
-                {cut(`${glyph} ${padCols(fitCols(name, nameW), nameW)} ${bar}${counts}`)}
-              </Text>
-            )
-          })}
-          {running.slice(0, 4).map(a => (
-            <Text key={a.id} wrap="truncate-end">
-              {cut(`● ${a.description || a.type}  ${cardModel(a)} · ${fmtTokens(a.tokens)} · ${fmtTime(elapsed(a, at))}`)}
-            </Text>
-          ))}
-          {running.length > 4 && <Text dimColor>{cut(`+${running.length - 4} ${s.moreRunning}`)}</Text>}
+          {isStaged ? stageLines() : groupLines(list)}
           {finished.length > 0 && toggleDone}
           {!finClosed &&
             finishedRows(finished).map(a => (
@@ -3221,7 +3438,7 @@ export const register: Register = (on, options) => {
               </Text>
             ))}
           {!finClosed && finished.length > finishedRows(finished).length && <Text dimColor>+{finished.length - finishedRows(finished).length}</Text>}
-          {planned.length > 0 && <Text dimColor>{cut(`◷ ${s.planned} · ${planned.length}`)}</Text>}
+          {!isStaged && planned.length > 0 && <Text dimColor>{cut(`◷ ${s.planned} · ${planned.length}`)}</Text>}
           {finished.length > 0 && (
             <Text dimColor wrap="truncate-end">
               {cut(`${fmtTokens(finished.reduce((n, a) => n + a.tokens, 0))} ${s.tokensWord} · ≈${fmtCost(finished.reduce((n, a) => n + a.costUsd, 0))} ${s.apiEq}`)}
@@ -3243,31 +3460,19 @@ export const register: Register = (on, options) => {
           ≈{fmtCost(t.cost)} · {fmtTokens(t.tokens)} {s.tokensWord} · {fmtTime(t.time)}
           {cache === null ? '' : ` · cache ${cache}m`}
         </Text>
-        {isGroupedView ? groupedTerminal() : (
+        {isGroupedView ? groupedTerminal() : isStaged ? (
+          <Box flexDirection="column" marginTop={1}>{stagedRows()}</Box>
+        ) : (
           <Box flexDirection="column" marginTop={1}>
             {isEmpty && <Text dimColor>{s.empty}</Text>}
             {running.length > 0 && <Text dimColor>{s.running} · {running.length}</Text>}
-            {running.map(row)}
+            {running.map(a => row(a))}
             {finished.length > 0 && toggleDone}
-            {!p.isDoneCollapsed && finished.map(row)}
+            {!p.isDoneCollapsed && finished.map(a => row(a))}
             {planned.length > 0 && <Text dimColor>{s.planned} · {planned.length}</Text>}
-            {planned.map(pl => {
-              const tier = pl.tier in TIER_COLOR ? pl.tier : 'other'
-              return (
-                <Box key={`plan-${pl.n}`} flexDirection="column" marginBottom={1}>
-                  <Text dimColor wrap="truncate-end">
-                    <Text color={colorOf(tier)}>▢</Text> {pl.n}. {pl.title} ◷
-                  </Text>
-                  <Text dimColor wrap="truncate-end">
-                    {'  '}
-                    {tierWord(tier)} · {tierModel(tier)}
-                    {pl.after.length ? ` · ${s.after} ${pl.after.join(', ')}` : ''}
-                  </Text>
-                </Box>
-              )
-            })}
+            {planned.map(plannedRow)}
           </Box>
-          )}
+        )}
       </Box>
     )
   })

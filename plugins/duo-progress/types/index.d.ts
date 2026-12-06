@@ -8,6 +8,10 @@ export type PlannedTask = {
   why?: string
   /** Set by the orchestrator: true once the task is accepted after review, false when it was returned for rework. */
   accepted?: boolean
+  /** Which stage of the plan the task is in, from 1. Absent in state saved by older versions: stage 1. */
+  stage?: number
+  /** The orchestrator's name for the stage, shown in its header. */
+  stageLabel?: string
 }
 
 export type Flow = {
@@ -18,6 +22,8 @@ export type Flow = {
   phase: Phase
   isFinished: boolean
   tasks: PlannedTask[]
+  /** When each stage first appeared (ms), stage 1 first: agents with no task join the stage whose time they started in. */
+  stageAt?: number[]
   /** The orchestrator's one-sentence remark on the run (a skipped gate and why), shown under the title. */
   note?: string
   // A flow the panel made itself for agents started outside a duo flow: it counts them.
@@ -87,6 +93,8 @@ export type Panel = {
   autoOpenedFor: string
   /** Agent row ids whose details are expanded. Absent in state saved by older versions. */
   openIds?: string[]
+  /** Stages the user opened (true) or closed (false) by hand; the others open and close by themselves. */
+  stageOpen?: Record<string, boolean>
 }
 
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }

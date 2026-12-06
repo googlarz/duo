@@ -112,7 +112,7 @@ test('Details button: a retried run says its round', async ($, on) => {
   await spawn($, 'a2', 'Build it')
   const ui = await mount($)
   expect(String((await ui.find({ key: 'card-a2' }))?.props.label)).toMatch(/Build it · round 2$/)
-  expect(String((await ui.find({ key: 'card-a1' }))?.props.label)).not.toContain('round')
+  expect(await ui.find({ key: 'card-a1' })).toBeUndefined() // the earlier run is on the same card
 })
 
 // ---- 7. the checklist and done/total agree ----

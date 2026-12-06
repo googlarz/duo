@@ -100,14 +100,15 @@ test('fix 3: a resumed agent keeps its steps, tokens and cost', async ($, on) =>
   expect(rows()[0]!.tokens).toBe(20000)
 })
 
-test('fix 4: the model comes first and the main-model mark is short, on compact cards too', () => {
+test('fix 4: the model comes first and the main-model mark is short, in a long plan too', () => {
   const a = mk({ id: 'm', description: 'Explore', mainModel: 'claude-sonnet-5-5' })
   for (const W of [240, 900]) expect(planSvg(W, taskRowsOf(null, [a]), 5000).source).toMatch(/>Sonnet 5\.5[^<]*main/)
   const chain = { title: 'C', total: 25, done: 0, running: 0, phase: 'delegate', isFinished: false, tasks: Array.from({ length: 25 }, (_, i) => ({ title: `c${i}`, tier: 'duo-low', after: i ? [i] : [] })) }
   const roomy = planSvg(900, taskRowsOf(chain as never, [mk({ id: 'c0', description: 'c0', mainModel: 'claude-sonnet-5-5' })]), 5000).source
-  expect(roomy).toMatch(/>[^<]*Sonnet · main model<\/text>/)
+  expect(roomy).toMatch(/>Sonnet 5\.5 · main model<\/text>/)
   const many = Array.from({ length: 25 }, (_, i) => mk({ id: `c${i}`, description: `T${i}`, mainModel: 'claude-sonnet-5-5' }))
-  expect(planSvg(900, taskRowsOf(null, many), 5000).source).toContain('<title>Sonnet 5.5 · main model</title>')
+  // Where the words do not fit, the effort is never cut: the mark becomes "*".
+  expect(planSvg(900, taskRowsOf(null, many), 5000).source).toMatch(/>Sonnet 5\.5(\*| · main model)<\/text>/)
 })
 
 test('fix 4: the Russian and Hebrew marks are short and follow the model', async ($, on) => {
@@ -315,10 +316,15 @@ test('fix 13: finished accepts the string "true"', async ($, on) => {
   expect(state.get('flow')?.value).toMatchObject({ isFinished: true })
 })
 
-test('compact card: a main-model run whose mark does not fit shows a glyph, one without the mark does not', () => {
-  const rowsOf = (main: boolean) => taskRowsOf(null, Array.from({ length: 25 }, (_, i) => mk({ id: `c${i}`, description: `T${i}`, ...(main ? { mainModel: 'claude-sonnet-5-5' } : { model: 'claude-sonnet-5-5' }) })))
-  const marked = planSvg(240, rowsOf(true), 5000).source
-  expect(marked).toContain('*')
-  expect(marked).toContain('<title>Sonnet 5.5 · main model</title>')
-  expect(planSvg(240, rowsOf(false), 5000).source).not.toContain('*')
+test('pulse: it takes what the model leaves of the line, the newest bars, and under four it is left out with its legend', () => {
+  const run = (id: string) => mk({ id, description: id, type: 'duo:duo-medium', ticks: [5000] })
+  const draw = (W: number, n: number) => planSvg(W, taskRowsOf(null, Array.from({ length: n }, (_, i) => run(`c${i}`))), 5000).source
+  const bars = (src: string) => src.split('h3v').length - 1
+  expect(bars(draw(240, 1))).toBe(10)
+  expect(bars(draw(420, 2))).toBe(12) // six on each of two cards
+  const narrow = draw(350, 2) // two cards of 164: the model fills the line
+  expect(narrow).toContain('Sonnet 5.5 · medium<')
+  expect(bars(narrow)).toBe(0)
+  expect(narrow).not.toContain('activity, last 5 min')
+  expect(draw(420, 2)).toContain('activity, last 5 min')
 })
