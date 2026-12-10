@@ -19,7 +19,7 @@ Reference files next to this one; read each only when a section says so: `sessio
 
 Invoking `/duo` means several agents side by side on the panel.
 - Split the task so at least two independent tasks can start together (by area, file, question or angle; an audit splits by what is audited). Dependent tasks wait; everything else starts in the same message.
-- This holds at every stage: several Explore agents, one verifier per independent part; the reviewer and the advisor stay single passes.
+- This holds at every stage: several Explore agents, one verifier per dependency wave; the reviewer and the advisor stay single passes.
 - The worker cap (section 11) counts only agents that edit files. The usage cap wins (section 5).
 - Exception, too small to split: one trivial change (a typo, one line, one rename in one file) is done directly here: no agents, no plan, no verifier, no history line, no close. Say so in one line (on a Haiku session too: this exception wins over the mandatory plan gate). Not trivial but unsplittable: one worker plus the verifier, said in the plan.
 
@@ -79,7 +79,7 @@ Start with the cheapest model that is enough; move up only when the task needs i
 | Mechanical edits | `duo-haiku` | Haiku low, always verified |
 | Implement | `duo-<tier>` | Sonnet low to max |
 | Verify | `duo-verifier` | Sonnet medium, fresh agent |
-| Review | `duo-reviewer` | Fable high (read-only) |
+| Review | `duo-reviewer` + `/code-review` | Fable high (read-only) |
 | Stuck | `duo-opus` | Opus xhigh |
 | Still stuck, or very high stakes | `duo-fable` | Fable high |
 
@@ -122,7 +122,7 @@ Otherwise send the request, your notes, the relevant CLAUDE.md rules and the fil
 - Use the Agent tool with the tier agent as `subagent_type`. Run independent tasks in parallel (at most 3 workers at once; at the cap, section 5), chain dependent ones. For more than about 10 items sharing one brief, offer a Workflow swarm (section 12a); without a yes or without the Workflow tool, run waves. The worker has no access to this chat: brief it with paths, decided specs, constraints, input scope and the exact verification. The verifier and the reviewer get the same input scope; behaviour outside it is not a defect.
 - Diffs without git: before the first dispatch, copy the files the tasks may change (and any loop check) to a snapshot folder outside the project and diff against it; if too large to copy, record a file list with checksums and take the changed paths from it.
 - After the first task other tasks depend on, run `duo-verifier` plus your own check before fanning out. Otherwise verify per dependency wave (fresh verifier, never the writer); skip for pure config or doc edits. Early `duo-reviewer` only for risky tasks (section 6).
-- Check each report against its brief; then **one** `duo-reviewer` pass over the combined diff before closing (at the cap, section 5), given the brief(s) with their input scope, the changed paths (the snapshot path without git) and the verifier output.
+- Check each report against its brief; then **one** `duo-reviewer` pass (it runs `/code-review` on code) over the combined diff before closing (not on the fast path, section 8; at the cap, section 5), given the brief(s) with their input scope, the changed paths (the snapshot path without git) and the verifier output.
 - Outcome per task: accept, return with a precise defect list, or escalate. Verifier, advisor (critique) and reviewer reports open with `PASS` or `FAIL`.
 
 ## 12. Escalation
