@@ -9,7 +9,7 @@ type Usage = { input_tokens: number; output_tokens: number; cache_read_input_tok
 
 // One worker on `model`, known to the panel before any usage arrives; `request` is
 // what each of its model requests reports.
-const worker = async ($: Engine, on: On, model: string, request?: Usage) => {
+const worker = async ($: Engine, on: On, model: string, request?: Usage, before?: () => Promise<unknown>) => {
   mock.clock(on)
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('agent.spawn', () => ({ model, agentId: 'a1' }))
@@ -17,6 +17,7 @@ const worker = async ($: Engine, on: On, model: string, request?: Usage) => {
   on('turn.step', async function* () {
     return { turnId: 'turn', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: request ? { model, ...request } : null } as never
   })
+  await before?.()
   await $.agent.spawn({ tool_use_id: 't1', prompt: 'p', description: 'Priced work', subagentType: 'general-purpose', provider: 'engine', parentModel: model, background: false, fork: false } as never)
 }
 
@@ -35,6 +36,9 @@ const shows = async ($: Engine, text: RegExp) => {
 // 1M input, 1M output, 2M cache read and 1M cache write costs input + output + 2 × read + write.
 const TURN: Usage = { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 2e6, cache_creation_input_tokens: 1e6 }
 const PRICED: readonly (readonly [model: string, shown: string])[] = [
+  ['claude-fable-5-2', '$64.4'], // 8 + 40 + 2 × 0.20 + 16
+  ['claude-mythos-5-2', '$64.4'],
+  ['claude-fable-5-20260115', '$82.0'], // a dated Fable 5 id is not 5.2
   ['claude-fable-5-1', '$80.5'], // 10 + 50 + 2 × 0.25 + 20
   ['claude-fable-5', '$82.0'], // 10 + 50 + 2 × 1 + 20
   ['claude-opus-5-5', '$32.4'], // 4 + 20 + 2 × 0.20 + 8
@@ -81,3 +85,13 @@ for (const [model, percent] of [['claude-haiku-5-5', 13], ['claude-haiku-4-5', 6
     expect(await shows($, new RegExp(`ctx ${percent}%`))).toBeDefined()
   })
 }
+
+test('cost: the call that finishes a run answers with the cost per model', async ($, on) => {
+  const progress = (input: object) =>
+    ($.tool.call as (e: unknown) => Promise<{ result?: unknown }>)({ tool: 'mcp__duo-progress__progress', tool_use_id: 't9', title: 'Priced', total: 1, ...input })
+  await worker($, on, 'claude-fable-5-2', undefined, () => progress({ done: 0 }))
+  await ($.turn.complete as (e: unknown) => Promise<unknown>)({ agentId: 'a1', reason: 'answer', answer: 'ok', usage: { model: 'claude-fable-5-2', ...TURN } })
+
+  const out = await progress({ done: 1, finished: true })
+  expect(String(out.result)).toContain('cost by model (API prices): Fable 5.2 ≈$64.4')
+})

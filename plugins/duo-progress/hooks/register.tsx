@@ -902,6 +902,7 @@ const runModel = (a: AgentRun): string => (a.effort ? `${modelName(a.model)} · 
 type Price = [input: number, output: number, cacheRead: number, cacheWrite: number]
 
 const PRICES: [RegExp, Price][] = [
+  [/(fable|mythos)-5-2(?!\d)/, [8, 40, 0.2, 16]],
   [/(fable|mythos)-5-1/, [10, 50, 0.25, 20]],
   [/fable|mythos/, [10, 50, 1, 20]],
   [/opus-5-5/, [4, 20, 0.2, 8]],
@@ -2438,6 +2439,14 @@ async function currentReceipt($: EngineInterface): Promise<Receipt | null> {
   return { key, at: await $.clock.now(), title: f?.title ?? 'Agents', used, agents: mine.slice(-50), ...(f?.note ? { note: f.note } : {}) }
 }
 
+// What the run cost per model, for the orchestrator to copy into its history line.
+const costByModel = (list: AgentRun[]): string => {
+  const sum = new Map<string, number>()
+  for (const a of list) if (a.costUsd > 0) sum.set(modelName(a.model), (sum.get(modelName(a.model)) ?? 0) + a.costUsd)
+  const parts = [...sum].sort((x, y) => y[1] - x[1]).map(([m, usd]) => `${m} ≈${fmtCost(usd)}`)
+  return parts.length ? ` · cost by model (API prices): ${parts.join(', ')}` : ''
+}
+
 // Keeps the last ten finished runs between sessions.
 async function persistReceipt($: EngineInterface): Promise<void> {
   try {
@@ -2887,7 +2896,7 @@ export const register: Register = (on, options) => {
       } catch {}
       await persistReceipt($)
     }
-    const note = next?.isFinished && !prev?.isFinished ? runSentence(runDelta(await read($, runBase), await currentLimits($))) : ''
+    const note = next?.isFinished && !prev?.isFinished ? runSentence(runDelta(await read($, runBase), await currentLimits($))) + costByModel(inRun(next, await readRows($))) : ''
     return { result: `ok: ${label(next ?? blank())}${note}` }
   })
 

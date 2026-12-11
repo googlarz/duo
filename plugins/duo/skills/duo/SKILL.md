@@ -13,7 +13,7 @@ Task from the user: $ARGUMENTS
 
 If the task above is empty, reply in 2-3 lines with one example (for example `/duo:duo add a dark mode toggle to the settings page`) and stop: spawn nothing.
 
-Reference files next to this one; read each only when a section says so: `sessions.md`, `limits.md`, `history.md`.
+Reference files next to this one; read each only when a section says so: `sessions.md`, `limits.md`, `loops.md`, `history.md`.
 
 ## 1. Always in parallel
 
@@ -68,7 +68,7 @@ Per flow:
 
 ## 7. Which model when
 
-Start with the cheapest model that is enough; move up only when the task needs it. Haiku does search and purely mechanical edits (never where a mistake is costly), Sonnet all volume work, Opus is an escalation worker; verification always goes to a fresh agent.
+Start with the cheapest model that is enough; move up only when the task needs it. Haiku does search and purely mechanical edits (never where a mistake is costly), Sonnet all volume work, Opus is an escalation worker; verification always goes to a fresh agent (one exception: the command check, section 11).
 
 **Fable plans and reviews** (`duo-advisor`, `duo-reviewer`). As a worker (`duo-fable`) only for the hardest cases (a bug that resists ordinary debugging, complex logic, high-stakes decisions, design that needs insight), never for volume. Its cost is unmeasured: tell the user if a window fills faster than planned, and if `duo-fable` reports Opus (a safety classifier can switch it), say so.
 
@@ -95,13 +95,15 @@ Start with the cheapest model that is enough; move up only when the task needs i
 
 ## 9. Tiering (all Sonnet unless noted)
 
-Pick the cheapest tier likely to be right the first time; the default ceiling is `high`.
+Pick the cheapest tier likely to be right the first time. Start at `medium` for feature and bug work (Sonnet 5.5 effort levels do more than earlier ones did); take `high` only where a wrong result would be costly: invariants, many edge cases, a multi-file refactor. The default ceiling is `high`.
+
+Workers have only file tools, the shell and the progress step. A task that needs MCP tools, a browser, the web or a skill goes to `general-purpose` with the tier's `model` and `effort`, the rules of `../../agents/duo-<tier>.md` pasted into the brief.
 
 | Tier | Agent | Use for |
 |---|---|---|
 | haiku | `duo-haiku` | purely mechanical edits: one exact pattern in many places, no judgment; always verified |
 | low | `duo-low` | mechanical edits, renames, boilerplate, config, small fixes |
-| medium | `duo-medium` | standard features, known-cause bugs, a few files |
+| medium | `duo-medium` | the usual choice: features, known-cause bugs, a few files |
 | high | `duo-high` | delicate but well-understood: multi-file refactors, invariants, edge cases |
 | xhigh | `duo-xhigh` | unfamiliar or messy code, unclear root cause (explicitly, not by default) |
 | max | `duo-max` | very complex logic, bugs that survived xhigh |
@@ -122,7 +124,8 @@ Otherwise send the request, your notes, the relevant CLAUDE.md rules and the fil
 - Use the Agent tool with the tier agent as `subagent_type`. Run independent tasks in parallel (at most 3 workers at once; at the cap, section 5), chain dependent ones. For more than about 10 items sharing one brief, offer a Workflow swarm (section 12a); without a yes or without the Workflow tool, run waves. The worker has no access to this chat: brief it with paths, decided specs, constraints, input scope and the exact verification. The verifier and the reviewer get the same input scope; behaviour outside it is not a defect.
 - Diffs without git: before the first dispatch, copy the files the tasks may change (and any loop check) to a snapshot folder outside the project and diff against it; if too large to copy, record a file list with checksums and take the changed paths from it.
 - After the first task other tasks depend on, run `duo-verifier` plus your own check before fanning out. Otherwise verify per dependency wave (fresh verifier, never the writer); skip for pure config or doc edits. Early `duo-reviewer` only for risky tasks (section 6).
-- Check each report against its brief; then **one** `duo-reviewer` pass (it runs `/code-review` on code) over the combined diff before closing (not on the fast path, section 8; at the cap, section 5), given the brief(s) with their input scope, the changed paths (the snapshot path without git) and the verifier output.
+- **Command check:** when a task's whole check is one pass/fail command (tests, build, lint) and the task is not marked risky, run it yourself instead of spawning `duo-verifier`, after checking the diff does not edit the tests, config or command (if it does, spawn `duo-verifier`). A failing command is a failed attempt and counts in the history `fails`. This applies wherever this skill asks for a verifier, except loops, swarms and `duo-haiku` work.
+- Check each report against its brief; then **one** `duo-reviewer` pass (it runs `/code-review` on code) over the combined diff before closing (not on the fast path, section 8; at the cap, section 5), given the brief(s) with their input scope, the changed paths (the snapshot path without git) and the verifier output (or the command you ran and its output).
 - Outcome per task: accept, return with a precise defect list, or escalate. Verifier, advisor (critique) and reviewer reports open with `PASS` or `FAIL`.
 
 ## 12. Escalation
@@ -136,23 +139,7 @@ Per task: at most 2 Sonnet attempts (Haiku counts as one of them), then at most 
 
 ## 12a. Loops and swarms
 
-**Loop** (replaces the 2 Sonnet attempts): only for a task whose done is a pass/fail command (tests, build, lint) unlikely to pass first try. Mark it in the plan as `loop: <command>, limit 3` (iteration limit 5 at most).
-- Each iteration is a new worker on the same tier, briefed with the input scope and the last failing output; run the command after each. Partial, empty and blocked reports count as iterations (a blocked one that section 12 exempts does not); a rate-limit death does not.
-- Stop when the command passes and the verifier accepts (below), at the iteration limit, on the same failure twice, or when usage reaches the cap (section 5). A loop stopped by the usage cap is not a failed loop, but its iterations count: section 5.
-- The worker may not edit the check (tests, config, the command); a diff that touches it (without git: against the snapshot, section 11) ends the loop as failed.
-- On a pass, a fresh `duo-verifier` runs the command once more and checks the work against the brief. Any verifier result other than PASS means the task is not accepted and that iteration failed: if iterations remain, the next worker gets the verifier's output (the check stays off limits); the same finding twice counts for the same-failure-twice stop. With none left, the loop has failed. A failed loop has used up the task's attempts: report or re-plan; no further retry or escalation without asking.
-
-**Swarm** (the Workflow tool): only for many items under one brief, and only when the user asked for it in their own words or said yes to your offer; otherwise offer it in one line and run waves of at most 3. Without the Workflow tool, run waves.
-- The 3-worker cap does not apply inside a swarm. Never at the usage cap (section 5), never `duo-opus` or Fable per item. State the agent count and an item budget first.
-- The brief states the input scope (accepted types and ranges, what is out of scope); the verifier and the reviewer get the same scope, and behaviour outside it is not a defect.
-- Pilot on 2-3 items and check them before the rest; check every item mechanically and have a fresh verifier sample the results.
-- An item fails on a failed check, a defect found by you, the verifier or the reviewer, a missing, empty or partial result, or a blocked one as section 12 counts it (a rate-limit death is interrupted, not a failure: section 12). This replaces section 12's tier jump: one retry by a new worker on the same tier, briefed with the finding, outside the swarm in waves of at most 3; at the usage cap, no retry, report it. Then report; no escalation without asking.
-- A defect found in the sample means the unsampled items are verified too.
-- Only the orchestrator may strengthen a check, never a worker, and only inside the input scope; items already passed are run against the new check.
-- A swarm is never fast path: the final review applies (`duo-reviewer`; on an Opus or Fable session your own, `sessions.md`; at the cap, section 5).
-- Whether the panel shows swarm agents is unverified: say so.
-
-In the history file a loop or a swarm counts as one task, so forecasts from such runs are rough.
+A **loop** repeats one task against a pass/fail command until it passes; a **swarm** runs many items under one brief with the Workflow tool, only when the user asked for it or said yes. Read `loops.md` before you plan, offer or run either; its rules replace parts of section 12.
 
 ## 13. Close
 
