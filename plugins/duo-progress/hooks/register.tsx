@@ -1660,6 +1660,7 @@ const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
 // --- what an agent is doing, from its tool calls: the pulse, the looping badge, files two agents both touch.
 
 const TICK_SPAN = 10 * 60_000
+const TICK_MS = 10_000
 const MAX_TICKS = 150
 const MAX_CALLS = 12
 export const pushTick = (ticks: readonly number[] | undefined, at: number): number[] => [...(ticks ?? []).filter(t => at - t <= TICK_SPAN), at].slice(-MAX_TICKS)
@@ -1977,10 +1978,12 @@ export const layersOf = (rows: readonly TaskRow[]): number[] => {
 // A costume crab is up to 9 KB of drawing, a plain one under 1 KB: costumes while the whole run has FULL_CRABS cards or fewer.
 export const MAX_CARDS = 24
 export const SVG_LIMIT = 131_072
-// The rows that get a card, and so a Details button: all of them, or past the cap the ones not done yet first, in plan order.
+// The rows that get a card, and so a Details button: all of them, or past the cap the ones not done yet first, in plan order,
+// then the newest finished ones (the oldest finished cards give way, so a long run does not keep its first cards forever).
 export const shownRowsOf = (all: readonly TaskRow[], cap = MAX_CARDS): TaskRow[] => {
   if (all.length <= cap) return [...all]
-  const keep = new Set([...all.keys()].sort((x, y) => Number(all[x].a?.status === 'done') - Number(all[y].a?.status === 'done') || x - y).slice(0, cap))
+  const isDone = (i: number) => all[i].a?.status === 'done'
+  const keep = new Set([...all.keys()].sort((x, y) => Number(isDone(x)) - Number(isDone(y)) || (isDone(x) ? y - x : x - y)).slice(0, cap))
   return all.filter((_, i) => keep.has(i))
 }
 // A title that does not fit on one line takes two, broken at a space; the second line is cut with an ellipsis.
@@ -2806,10 +2809,11 @@ export const register: Register = (on, options) => {
     })
 
     // Ticks the running agents' clocks; quiet when nothing runs. session.start fires again on resume and clear:
-    // one ticker per registration, or the redraws stack up.
+    // one ticker per registration, or the redraws stack up. Every redraw may send a scrolled pane back to the top,
+    // so the clocks move every 10 s, not every second.
     if (!isTicking) {
       isTicking = true
-      $.clock.every(1000, () => {
+      $.clock.every(TICK_MS, () => {
         void (async () => {
           const list = await readRows($)
           const at = await $.clock.now()

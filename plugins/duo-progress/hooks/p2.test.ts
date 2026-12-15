@@ -98,6 +98,8 @@ test('shownRowsOf: past MAX_CARDS the cards are the unfinished first, and the bu
   const shown = shownRowsOf(rows)
   expect(shown.length).toBe(MAX_CARDS)
   expect(shown.filter(r => r.a?.status === 'running').length).toBe(20) // every running one has a card
+  // the four done cards left are the newest finished ones, not the first
+  expect(shown.filter(r => r.a?.status === 'done').map(r => r.a!.id)).toEqual(['r26', 'r27', 'r28', 'r29'])
   const buttons = detailRowsOf(shown, [])
   for (const r of buttons) expect(shown).toContain(r)
   const src = planSvg(480, rows, 100).source
