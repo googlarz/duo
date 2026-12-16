@@ -157,3 +157,25 @@ export const codexRun = (j: CodexJob, isGone: boolean, loggedAt = 0, log: CodexL
  */
 export const isForwarded = (a: AgentRun, jobs: readonly AgentRun[]): boolean =>
   a.type === 'codex:codex-rescue' && a.status === 'done' && a.endedAt !== undefined && jobs.some(j => j.type === CODEX_TYPE && j.startedAt >= a.startedAt - 1000 && j.startedAt <= a.endedAt! + 5000)
+
+export type CodexLimit = { kind: string; label: string; percentUsed: number; resetsAt?: string }
+
+/** The account's usage windows as the last `token_count` line of a rollout reports them; none when it reports none. */
+export const codexLimits = (lines: string): CodexLimit[] => {
+  for (const line of lines.split('\n').reverse()) {
+    if (!line.includes('"rate_limits"')) continue
+    try {
+      const r = JSON.parse(line).payload?.rate_limits
+      const out = (['primary', 'secondary'] as const).flatMap(kind => {
+        const w = r?.[kind]
+        if (typeof w?.used_percent !== 'number' || !Number.isFinite(w.used_percent)) return []
+        const minutes = typeof w.window_minutes === 'number' ? w.window_minutes : 0
+        const span = minutes >= 1440 ? ` ${Math.round(minutes / 1440)}d` : minutes >= 60 ? ` ${Math.round(minutes / 60)}h` : ''
+        const reset = typeof w.resets_at === 'number' ? new Date(w.resets_at * 1000) : null
+        return [{ kind: `codex_${kind}`, label: `Codex${span}`, percentUsed: w.used_percent, ...(reset && Number.isFinite(reset.getTime()) ? { resetsAt: reset.toISOString() } : {}) }]
+      })
+      if (out.length) return out
+    } catch {}
+  }
+  return []
+}

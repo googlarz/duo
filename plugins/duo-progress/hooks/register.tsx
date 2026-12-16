@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { AgentRun, Flow, Panel, Phase, PlannedTask } from '../types'
-import { CODEX_TYPE, codexJobs, codexLog, codexRun, codexThread, isForwarded } from './codex'
+import { CODEX_TYPE, codexJobs, codexLimits, codexLog, codexRun, codexThread, isForwarded } from './codex'
 import type { CodexJob, CodexThread } from './codex'
 
 const flow = atom({ plugin: 'duo-progress', key: 'flow' } as const, null)
@@ -16,7 +16,10 @@ const now = atom({ plugin: 'duo-progress', key: 'now' } as const, 0)
 // This session's Codex jobs, kept apart from `agents`: they are read from disk, not followed by hooks.
 const codex = atom({ plugin: 'duo-progress', key: 'codex' } as const, [] as AgentRun[])
 // The subscription windows the host reports (`$.session.usage()`, `session.measure`).
-type Limit = { kind: string; percentUsed: number; resetsAt?: string }
+// `label`: a window of another account (Codex), drawn beside ours under this name.
+type Limit = { kind: string; percentUsed: number; resetsAt?: string; label?: string }
+const codexUsage = atom({ plugin: 'duo-progress', key: 'codexUsage' } as const, [] as Limit[])
+const CODEX_USAGE_MS = 60_000
 const limits = atom({ plugin: 'duo-progress', key: 'limits' } as const, [] as Limit[])
 // The usage when the current flow began: what a run cost is the move since.
 type RunBase = Partial<Record<'five_hour' | 'seven_day', number>> | null
@@ -2331,13 +2334,13 @@ const TITLE_MIN = 60
 // Your usage as two small meters, each named: "5h ▮▮▯▯ 45% ↻ 27m    7d ▮▯▯▯ 40%". The bar fills with the share used
 // and turns amber from 80% and red from 95%, where duo's guard acts; the reset time belongs to the 5-hour window. Empty off a subscription.
 const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source: string; width: number } => {
-  const items = WINDOWS.flatMap(([kind, short]) => {
+  const items = [...WINDOWS, ...lim.flatMap(l => (l.label ? [[l.kind, l.label] as const] : []))].flatMap(([kind, short]) => {
     const l = lim.find(x => x.kind === kind)
     if (!l || !Number.isFinite(l.percentUsed) || hasReset(l, nowMs)) return []
     const at = l.resetsAt ? Date.parse(l.resetsAt) : Number.NaN
     const reset = kind === 'five_hour' && nowMs && Number.isFinite(at) && at > nowMs ? `${tr().resetsIn} ${timeLeft(at - nowMs)}` : ''
     // `raw` is what the thresholds read: 79.6% rounds to 80 but is not at the cap yet.
-    return [{ short, pct: Math.max(0, Math.min(100, Math.round(l.percentUsed))), raw: l.percentUsed, reset }]
+    return [{ short, pct: Math.max(0, Math.min(100, Math.round(l.percentUsed))), raw: l.percentUsed, reset, isOther: !!l.label }]
   })
   if (!items.length) return { source: '', width: 0 }
   // The meters leave the title its minimum room. On a narrow pane they give up the reset time, then the cap pill (the
@@ -2352,7 +2355,7 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
       const labelW = textWidth(it.short, 11.5)
       const pctW = textWidth(pctText, 11.5)
       // From 80% a small pill says the window is at its cap: duo's guard is acting.
-      const capW = withCap && it.raw >= LIMIT_WARN_PCT ? Math.ceil(textWidth(tr().capWord, 9.5)) + 10 : 0
+      const capW = withCap && !it.isOther && it.raw >= LIMIT_WARN_PCT ? Math.ceil(textWidth(tr().capWord, 9.5)) + 10 : 0
       const capX = x + labelW + 5 + BAR + 5 + pctW + 5
       const reset = withReset ? it.reset : ''
       const at = { ...it, reset, pctText, capW, capX, x, barX: x + labelW + 5, pctX: x + labelW + 5 + BAR + 5, resetX: x + labelW + 5 + BAR + 5 + pctW + (capW ? 5 + capW : 0) + 10 }
@@ -2463,11 +2466,32 @@ async function readThread($: EngineInterface, home: string, job: CodexJob): Prom
   return thread
 }
 
+// Codex writes its usage into the thread it is running: the newest rollouts of the last few days hold the latest reading.
+let codexUsageAt = 0
+async function refreshCodexUsage($: EngineInterface, home: string): Promise<void> {
+  const at = await $.clock.now()
+  if (codexUsageAt && at - codexUsageAt < CODEX_USAGE_MS) return
+  codexUsageAt = at
+  try {
+    const newest = async (dirs: string[], n: number) =>
+      (await Promise.all(dirs.map(async dir => (await $.fs.list(dir)).filter(x => x.kind === 'dir').map(x => `${dir}/${x.name}`)))).flat().sort().slice(-n)
+    const days = await newest(await newest(await newest([`${home}/.codex/sessions`], 2), 2), 7)
+    const files = (await Promise.all(days.map(async dir => (await $.fs.list(dir)).filter(x => x.name.endsWith('.jsonl')).map(x => ({ path: `${dir}/${x.name}`, mtime: x.mtimeMs }))))).flat()
+    for (const file of files.sort((a, b) => b.mtime - a.mtime).slice(0, 5)) {
+      const found = codexLimits((await $.process.run(['tail', '-c', '200000', file.path])).stdout)
+      if (!found.length) continue
+      if (JSON.stringify(found) !== JSON.stringify(await read($, codexUsage))) await update($, codexUsage, () => found)
+      return
+    }
+  } catch {}
+}
+
 // Reads this session's Codex jobs from disk; writes (and so redraws) only when a card changes.
 async function refreshCodex($: EngineInterface): Promise<void> {
   try {
     const home = await $.env.get('HOME')
     if (!home) return
+    await refreshCodexUsage($, home)
     const data = `${home}/.claude/plugins/data`
     const sessionId = await $.session.id()
     const rows: AgentRun[] = []
@@ -3432,7 +3456,7 @@ export const register: Register = (on, options) => {
       // In Hebrew the column hugs the right edge: buttons right-aligned.
       const align = isRtl() ? 'flex-end' : undefined
       // The plan and the work as one picture: a card per task with arrows from what it waits for.
-      const top = statusSvg(W, list, at, title, allRows.length, lim, nowMs, runUse, f?.note ?? '', cache, taskRows.flatMap(r => (r.a ? [r.a] : [])))
+      const top = statusSvg(W, list, at, title, allRows.length, [...lim, ...(await read($, codexUsage))], nowMs, runUse, f?.note ?? '', cache, taskRows.flatMap(r => (r.a ? [r.a] : [])))
       const plan = taskRows.length && !isStaged ? planSvg(W, taskRows, at) : null
       const drawings = isStaged ? stageDrawings(W, stages, taskRows, at) : []
       // The Details buttons and the open blocks are under the picture: the grid grows with them.

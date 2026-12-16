@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CODEX_TYPE, codexJobs, codexLog, codexRun, codexThread, isForwarded } from './codex'
-import { COSTUMES, codexCostume, detailLines } from './register'
+import { CODEX_TYPE, codexJobs, codexLimits, codexLog, codexRun, codexThread, isForwarded } from './codex'
+import { COSTUMES, codexCostume, detailLines, statusSvg } from './register'
 
 const job = (o: object) => ({ id: 'j1', sessionId: 's1', status: 'running', phase: 'verifying', summary: 'Gate the\n commit', kind: 'task', pid: 42, startedAt: '2026-12-16T10:00:00Z', updatedAt: '2026-12-16T10:05:00Z', ...o })
 const file = (...jobs: object[]) => JSON.stringify({ version: 1, jobs })
@@ -78,6 +78,16 @@ test('codex: Details say the model, effort, tokens, commands and the latest note
   expect([a.model, a.effort, a.tokens]).toEqual(['gpt-6.2-sol', 'high', 0])
   const lines = detailLines(a, Date.parse('2026-12-16T10:07:00Z')).join('\n')
   for (const part of ['gpt-6.2-sol · high', 'read-only', 'Verify it', '1.0M (90% cached)', 'ctx 20%', 'Commands: 1 · 1', '$ git log -1', 'Latest note: Checking']) expect(lines).toContain(part)
+})
+
+test('codex: the account\'s usage windows are drawn beside ours, without duo\'s cap mark', () => {
+  const line = (rate_limits: object) => JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', rate_limits } })
+  const found = codexLimits([line({ primary: { used_percent: 10, window_minutes: 10080 } }), line({ primary: { used_percent: 90, window_minutes: 10080, resets_at: 1797940016 }, secondary: null }), '{"rate_limits" cut'].join('\n'))
+  expect(found).toEqual([{ kind: 'codex_primary', label: 'Codex 7d', percentUsed: 90, resetsAt: new Date(1797940016000).toISOString() }])
+  expect(codexLimits('nothing')).toEqual([])
+  const src = statusSvg(800, [], 0, 'T', 0, [{ kind: 'seven_day', percentUsed: 33 }, ...found], Date.parse('2026-12-16T10:00:00Z')).source
+  for (const part of ['>7d<', '>Codex 7d<', '>90%<']) expect(src).toContain(part)
+  expect(src).not.toContain('rx="7"')
 })
 
 const pane = { title: 'Agents', isFocused: false, bodyColumns: 80, bodyRows: 40 }

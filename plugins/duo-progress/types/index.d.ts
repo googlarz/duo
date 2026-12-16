@@ -118,7 +118,7 @@ export type Panel = {
   stageOpen?: Record<string, boolean>
 }
 
-export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
+export type Limit = { kind: string; percentUsed: number; resetsAt?: string; label?: string }
 export type RunBase = Partial<Record<'five_hour' | 'seven_day', number>> | null
 
 declare module 'claude-code' {
@@ -127,6 +127,7 @@ declare module 'claude-code' {
       flow: Flow | null
       agents: AgentRun[]
       codex: AgentRun[]
+      codexUsage: Limit[]
       panel: Panel
       now: number
       limits: Limit[]
