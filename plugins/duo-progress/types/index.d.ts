@@ -34,7 +34,28 @@ export type Flow = {
 
 export type AgentStatus = 'running' | 'done' | 'failed'
 
+/** What only a Codex job has, for its Details. */
+export type CodexInfo = {
+  review: boolean
+  brief: string
+  answer?: string
+  /** The latest message Codex wrote while working. */
+  note?: string
+  isWrite?: boolean
+  commands: number
+  failed: number
+  /** The latest actions, each with its time since the start. */
+  recent: string[]
+  tokens?: number
+  cachedTokens?: number
+  outputTokens?: number
+  ctxPct?: number
+  ctxMax?: number
+  logFile?: string
+}
+
 export type AgentRun = {
+  codex?: CodexInfo
   id: string
   agentId?: string
   type: string

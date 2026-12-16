@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { AgentRun, Flow, Panel, Phase, PlannedTask } from '../types'
-import { CODEX_TYPE, codexJobs, codexRun } from './codex'
+import { CODEX_TYPE, codexJobs, codexLog, codexRun, codexThread, isForwarded } from './codex'
+import type { CodexJob, CodexThread } from './codex'
 
 const flow = atom({ plugin: 'duo-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'duo-progress', key: 'agents' } as const, [])
@@ -221,6 +222,7 @@ const STRINGS = {
     busy: 'running',
     ctx: 'ctx',
     details: 'Details',
+    lastSeen: 'last sign', canWrite: 'can write', readOnly: 'read-only', cachedWord: 'cached', outputWord: 'output', commandsWord: 'Commands', noteWord: 'Latest note', answerWord: 'Answer', logWord: 'Log',
     model: 'Model',
     agentType: 'Agent',
     task: 'Task',
@@ -306,6 +308,7 @@ const STRINGS = {
     busy: 'в работе',
     ctx: 'ctx',
     details: 'Детали',
+    lastSeen: 'сигнал', canWrite: 'может писать', readOnly: 'только чтение', cachedWord: 'из кэша', outputWord: 'вывод', commandsWord: 'Команды', noteWord: 'Последняя заметка', answerWord: 'Ответ', logWord: 'Журнал',
     model: 'Модель',
     agentType: 'Агент',
     task: 'Задача',
@@ -391,6 +394,7 @@ const STRINGS = {
     busy: 'בעבודה',
     ctx: 'הקשר',
     details: 'פרטים',
+    lastSeen: 'אות אחרון', canWrite: 'יכול לכתוב', readOnly: 'קריאה בלבד', cachedWord: 'מהמטמון', outputWord: 'פלט', commandsWord: 'פקודות', noteWord: 'הערה אחרונה', answerWord: 'תשובה', logWord: 'יומן',
     model: 'מודל',
     agentType: 'סוכן',
     task: 'משימה',
@@ -1214,7 +1218,7 @@ const CODEX_LOOKS: [look: string, costumes: string[]][] = [
 ]
 export const codexCostume = (title: string, model: string): string => {
   if (model === 'Codex review') return 'codex-review'
-  if (/\bgates?\b/i.test(title)) return 'codex-check'
+  if (/\b(?:gates?|verif\w*)\b/i.test(title)) return 'codex-check'
   const c = cardCostume(title, CODEX_TYPE, 'other')
   return CODEX_LOOKS.find(([, costumes]) => costumes.includes(c))?.[0] ?? 'codex'
 }
@@ -1849,8 +1853,21 @@ export const detailLines = (a: AgentRun, at: number): string[] => {
   const s = tr()
   const tier = tierOf(a.type)
   const state = a.status === 'running' ? s.isRunning : isLimited(a) ? s.limitWord : isStopped(a) ? s.stoppedWord : a.status === 'failed' ? s.failed : s.isFinished
-  if (a.type === CODEX_TYPE)
-    return [`${s.model}: ${a.model}`, `${s.task}: ${a.description}`, `${s.status}: ${state}${a.action ? ` · ${a.action}` : ''} · ${fmtTime(elapsed(a, at))}`, ...(a.result ? [a.result] : [])]
+  if (a.type === CODEX_TYPE) {
+    const c = a.codex
+    const seen = a.status === 'running' && a.lastAt !== undefined ? ` · ${s.lastSeen} ${fmtTime(at - a.lastAt)}` : ''
+    return [
+      `${s.model}: ${cardModel(a)} · ${c?.review ? 'Codex review' : 'Codex'}${c?.isWrite === undefined ? '' : ` · ${c.isWrite ? s.canWrite : s.readOnly}`}`,
+      `${s.task}: ${c?.brief ?? a.description}`,
+      `${s.status}: ${state}${a.action ? ` · ${a.action}` : ''} · ${fmtTime(elapsed(a, at))}${seen}`,
+      ...(c?.tokens === undefined ? [] : [`${s.tokensWord.charAt(0).toUpperCase()}${s.tokensWord.slice(1)}: ${fmtTokens(c.tokens)}${c.cachedTokens === undefined || !c.tokens ? '' : ` (${Math.round((100 * c.cachedTokens) / c.tokens)}% ${s.cachedWord})`}${c.outputTokens === undefined ? '' : ` · ${s.outputWord} ${fmtTokens(c.outputTokens)}`}${c.ctxPct === undefined || !c.ctxMax ? '' : ` · ${s.ctx} ${c.ctxPct}% / ${fmtTokens(c.ctxMax)}`}`]),
+      ...(c?.commands ? [`${s.commandsWord}: ${c.commands}${c.failed ? ` · ${c.failed} ${s.failedN}` : ''}`, ...c.recent.map(r => `  ${r}`)] : []),
+      ...(c?.note ? [`${s.noteWord}: ${c.note}`] : []),
+      ...(c?.answer ? [`${s.answerWord}: ${c.answer}`] : []),
+      ...(a.result ? [a.result] : []),
+      ...(c?.logFile ? [`${s.logWord}: ${c.logFile}`] : []),
+    ]
+  }
   const lines = [
     `${s.model}: ${plannedModel(a) ? `${s.ranAs} ` : ''}${cardModel(a)}${mainMark(a)}${a.model ? ` (${a.model})` : ''}${plannedModel(a) ? ` · ${s.plannedAs} ${plannedModel(a)}` : ''}`,
     `${s.agentType}: ${a.type}${tier === 'other' ? '' : ` · ${tierWord(tier)}`}`,
@@ -2213,7 +2230,7 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number, o: PlanO
     if (pulseOn) seen.add('pulse')
     cards.push(`<g${dim}>${clashTitle}<rect class="tile" x="${mx(W, to.x, cw)}" y="${to.y}" width="${cw}" height="${ch}" rx="8"/>
 <rect x="${mx(W, to.x, cw)}" y="${to.y}" width="${cw}" height="${ch}" rx="8" fill="none" stroke="${edge}" stroke-width="${status === 'planned' ? 1 : 1.6}"${status === 'planned' ? ' stroke-dasharray="4 3"' : ''}/>
-${rowCrab(W, to.x + 6, to.y + Math.round((ch - 31) / 2) - 2, a?.type === CODEX_TYPE ? codexCostume(r.title, a.model) : rich ? cardCostume(r.title, a ? a.type : r.tier, a ? costumeOf(a.type) : tier) : 'other', !a, status === 'running').replaceAll('#D97757', CRAB_TINTS[(i + (o.tintFrom ?? 0)) % CRAB_TINTS.length])}
+${rowCrab(W, to.x + 6, to.y + Math.round((ch - 31) / 2) - 2, a?.type === CODEX_TYPE ? codexCostume(r.title, a.codex?.review ? 'Codex review' : 'Codex') : rich ? cardCostume(r.title, a ? a.type : r.tier, a ? costumeOf(a.type) : tier) : 'other', !a, status === 'running').replaceAll('#D97757', CRAB_TINTS[(i + (o.tintFrom ?? 0)) % CRAB_TINTS.length])}
 ${titleLines(cardLabel(r), 12, Math.max(30, cw - 64)).slice(0, 2).map((line, k) => T(W, 't', to.x + 44, to.y + 20 + k * 13, 12, 600, line, 'start')).join('')}
 ${subText}${model}${why}${spark}${loopMark}${bar}
 ${statusMark(mx(W, to.x + cw - 12), to.y + 12, status === 'stalled' ? 'planned' : status, edge)}${clashDot}</g>`)
@@ -2422,6 +2439,30 @@ const ctxBar = (pct: number, width: number): string => {
 const STATUS_GLYPH: Record<string, string> = { running: '●', done: '✓', failed: '✗', planned: '◷' }
 
 // Opens the agents pane, or closes it when it is up; true when it ends up open.
+// The rollout file of a thread, and what a finished job's said: neither changes, so both are looked up once.
+const rolloutPaths = new Map<string, string>()
+const endedThreads = new Map<string, CodexThread>()
+async function readThread($: EngineInterface, home: string, job: CodexJob): Promise<CodexThread> {
+  const id = job.threadId
+  // The id goes into a file name pattern: only the shape Codex writes.
+  if (!id || !/^[0-9a-f-]{8,}$/i.test(id)) return {}
+  const isEnded = job.status !== 'running' && job.status !== 'queued'
+  const kept = isEnded ? endedThreads.get(job.id) : undefined
+  if (kept) return kept
+  let path = rolloutPaths.get(id)
+  if (!path) {
+    path = (await $.process.run(['find', `${home}/.codex/sessions`, '-name', `*${id}.jsonl`])).stdout.split('\n')[0]?.trim()
+    if (!path) return {}
+    rolloutPaths.set(id, path)
+  }
+  // The file grows to many MB: its turn settings and its end are all that is needed.
+  const head = (await $.process.run(['grep', '-m1', '"turn_context"', path])).stdout
+  const tail = (await $.process.run(['tail', '-c', '200000', path])).stdout
+  const thread = codexThread(`${head}\n${tail}`)
+  if (isEnded) endedThreads.set(job.id, thread)
+  return thread
+}
+
 // Reads this session's Codex jobs from disk; writes (and so redraws) only when a card changes.
 async function refreshCodex($: EngineInterface): Promise<void> {
   try {
@@ -2439,7 +2480,10 @@ async function refreshCodex($: EngineInterface): Promise<void> {
           const pid = job.status === 'running' && typeof job.pid === 'number' && job.pid > 0 ? job.pid : null
           // Only a clear "no such process" marks the job gone: a check that could not run proves nothing.
           const isGone = pid !== null && (await $.process.run(['kill', '-0', String(pid)]).then(r => r.exitCode !== 0).catch(() => false))
-          rows.push(codexRun(job, isGone))
+          const loggedAt = job.status === 'running' && job.logFile ? await $.fs.stat(job.logFile).then(f => f.mtimeMs).catch(() => 0) : 0
+          const log = job.logFile ? await $.fs.read(job.logFile).then(t => (typeof t === 'string' ? t : '')).catch(() => '') : ''
+          const thread = await readThread($, home, job).catch(() => ({}))
+          rows.push(codexRun(job, isGone, loggedAt, codexLog(log, Date.parse(job.startedAt ?? job.createdAt ?? '') || 0), thread))
         }
       }
     }
@@ -3309,7 +3353,8 @@ export const register: Register = (on, options) => {
     const at = Math.max(safeNum(await read($, now)), ...list.map(a => a.startedAt), 0)
 
     const running = list.filter(a => a.status === 'running').reverse()
-    const finished = list.filter(a => a.status !== 'running').reverse()
+    // Forwarders to Codex get no card of their own; they still count, and their cost stays in the totals.
+    const finished = list.filter(a => a.status !== 'running' && !isForwarded(a, list)).reverse()
     const planned = plannedOf(f, list)
     const t = totals(list, at)
     const lim = await freshLimits($)
@@ -3323,7 +3368,9 @@ export const register: Register = (on, options) => {
 
     // The grouped view has its own switch, closed by default: its point is to avoid the long list.
     const isGroupedView = p.view ? p.view === 'grouped' : isGrouped(list.length)
-    const taskRows = taskRowsOf(f, list)
+    const allRows = taskRowsOf(f, list)
+    // A planned task keeps its card whoever ran it.
+    const taskRows = allRows.filter(r => !(r.a && !r.n && isForwarded(r.a, list)))
     // With more than one stage each has a header that opens and closes it; one stage is drawn as it is.
     const stages = stagesOf(f, taskRows, p.stageOpen)
     const isStaged = stages.length > 1
@@ -3385,7 +3432,7 @@ export const register: Register = (on, options) => {
       // In Hebrew the column hugs the right edge: buttons right-aligned.
       const align = isRtl() ? 'flex-end' : undefined
       // The plan and the work as one picture: a card per task with arrows from what it waits for.
-      const top = statusSvg(W, list, at, title, taskRows.length, lim, nowMs, runUse, f?.note ?? '', cache, taskRows.flatMap(r => (r.a ? [r.a] : [])))
+      const top = statusSvg(W, list, at, title, allRows.length, lim, nowMs, runUse, f?.note ?? '', cache, taskRows.flatMap(r => (r.a ? [r.a] : [])))
       const plan = taskRows.length && !isStaged ? planSvg(W, taskRows, at) : null
       const drawings = isStaged ? stageDrawings(W, stages, taskRows, at) : []
       // The Details buttons and the open blocks are under the picture: the grid grows with them.

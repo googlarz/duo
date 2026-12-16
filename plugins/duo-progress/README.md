@@ -38,7 +38,7 @@ Every card has a crab. Its costume follows the label prefix before the first col
 
 ## Codex jobs
 
-Jobs started from this session through the Codex plugin (`codex@openai-codex`) get their own cards, with an animated terminal instead of a crab; its colour and screen follow the job (review, check, fix, write, search, ship): what the job is, its phase and time, and how it ended. The panel reads the plugin's job files under `~/.claude/plugins/data/` and runs `kill -0` to tell a job whose process is gone. Codex reports no tokens or cost there, so these cards show none and are not in the totals. Jobs from the Codex app or CLI are not listed.
+Jobs started from this session through the Codex plugin (`codex@openai-codex`) get their own cards, with an animated terminal instead of a crab; its colour and screen follow the job (review, check, fix, write, search, ship): what the job is, its phase and time, and how it ended. The panel reads the plugin's job files under `~/.claude/plugins/data/` and runs `kill -0` to tell a job whose process is gone. Codex reports no tokens or cost there, so these cards show none and are not in the totals. The card names the model and effort the thread ran with, and Details lists the brief, tokens, context, commands, the latest actions and note or the answer, read from the job log and the rollout file under `~/.codex/sessions`. A finished `codex:codex-rescue` agent that only handed over a job gets no card (it still counts, cost included). Jobs from the Codex app or CLI are not listed.
 
 ## Tools it adds
 

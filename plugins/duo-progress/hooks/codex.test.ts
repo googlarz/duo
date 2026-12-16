@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CODEX_TYPE, codexJobs, codexRun } from './codex'
-import { COSTUMES, codexCostume } from './register'
+import { CODEX_TYPE, codexJobs, codexLog, codexRun, codexThread, isForwarded } from './codex'
+import { COSTUMES, codexCostume, detailLines } from './register'
 
 const job = (o: object) => ({ id: 'j1', sessionId: 's1', status: 'running', phase: 'verifying', summary: 'Gate the\n commit', kind: 'task', pid: 42, startedAt: '2026-12-16T10:00:00Z', updatedAt: '2026-12-16T10:05:00Z', ...o })
 const file = (...jobs: object[]) => JSON.stringify({ version: 1, jobs })
@@ -37,6 +37,47 @@ test('codex: the icon follows the job, and every icon exists', () => {
     expect([title, codexCostume(title, model)]).toEqual([title, look])
     expect(typeof COSTUMES[look]).toBe('function')
   }
+})
+
+test('codex: the card is named by the brief without its tags, a fresh log keeps it from looking stalled', () => {
+  const running = codexRun(job({ summary: '<task> cut', request: { prompt: '<task>\nVerify the `merge`', effort: 'high' } }), false, Date.parse('2026-12-16T10:20:00Z'))
+  expect([running.description, running.effort, running.lastAt]).toEqual(['Verify the merge', 'high', Date.parse('2026-12-16T10:20:00Z')])
+  const done = codexRun(job({ status: 'completed', summary: '**FAIL.** See [report](/tmp/r.md)', request: { prompt: '<task>Verify the merge</task>' } }), false)
+  expect([done.description, done.codex?.answer]).toEqual(['Verify the merge', 'FAIL. See report'])
+  expect(codexCostume('Independent verification of two commits', 'Codex')).toBe('codex-check')
+})
+
+test('codex: a finished forwarder is hidden only when its job has a card', () => {
+  const jobs = [codexRun(job({}), false)]
+  const at = Date.parse('2026-12-16T10:00:00Z')
+  const agent = (o: object) => ({ ...jobs[0]!, id: 'f', type: 'codex:codex-rescue', status: 'done' as const, startedAt: at - 3000, endedAt: at + 5000, ...o })
+  expect(isForwarded(agent({}), jobs)).toBe(true)
+  for (const o of [{ status: 'running' }, { status: 'failed' }, { type: 'duo:duo-low' }, { startedAt: at + 60_000, endedAt: at + 70_000 }]) expect([o, isForwarded(agent(o), jobs)]).toEqual([o, false])
+  expect(isForwarded(agent({}), [])).toBe(false)
+})
+
+const LOG = [
+  '[2026-12-16T10:00:01.000Z] Starting Codex Task.',
+  "[2026-12-16T10:01:05.000Z] Running command: /bin/zsh -lc 's=/tmp/x git log -1'",
+  "[2026-12-16T10:01:06.000Z] Command failed: /bin/zsh -lc 's=/tmp/x git log -1' (exit 1)",
+  '[2026-12-16T10:02:00.000Z] Assistant message',
+  'Checking the **merge** now.',
+  '[2026-12-16T10:03:00.000Z] Calling codex_apps/github.fetch.',
+].join('\n')
+const ROLLOUT = [
+  JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6.2-sol', effort: 'high' } }),
+  '{"cut line "token_count"',
+  JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { total_tokens: 1000000, cached_input_tokens: 900000, output_tokens: 4000 }, last_token_usage: { total_tokens: 95000 }, model_context_window: 475000 } } }),
+].join('\n')
+
+test('codex: Details say the model, effort, tokens, commands and the latest note', () => {
+  const log = codexLog(LOG, Date.parse('2026-12-16T10:00:00Z'))
+  expect(codexLog(`[2026-12-16T10:00:05.000Z] Running command: /bin/zsh -lc 's=/tmp/x w="$s/a b"; tail -3 "$w"'`, Date.parse('2026-12-16T10:00:00Z')).recent).toEqual(['+0:05 $ tail -3 "$w"'])
+  expect(log).toEqual({ commands: 1, failed: 1, recent: ['+1:05 $ git log -1', '+1:06 ✗ git log -1', '+3:00 github.fetch'], note: 'Checking the merge now.' })
+  const a = codexRun(job({ request: { prompt: 'Verify it', effort: 'low', write: false } }), false, 0, log, codexThread(ROLLOUT))
+  expect([a.model, a.effort, a.tokens]).toEqual(['gpt-6.2-sol', 'high', 0])
+  const lines = detailLines(a, Date.parse('2026-12-16T10:07:00Z')).join('\n')
+  for (const part of ['gpt-6.2-sol · high', 'read-only', 'Verify it', '1.0M (90% cached)', 'ctx 20%', 'Commands: 1 · 1', '$ git log -1', 'Latest note: Checking']) expect(lines).toContain(part)
 })
 
 const pane = { title: 'Agents', isFocused: false, bodyColumns: 80, bodyRows: 40 }
