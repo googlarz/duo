@@ -105,6 +105,7 @@ declare module 'claude-code' {
     'duo-progress': {
       flow: Flow | null
       agents: AgentRun[]
+      codex: AgentRun[]
       panel: Panel
       now: number
       limits: Limit[]

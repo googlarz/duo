@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { AgentRun, Flow, Panel, Phase, PlannedTask } from '../types'
+import { CODEX_TYPE, codexJobs, codexRun } from './codex'
 
 const flow = atom({ plugin: 'duo-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'duo-progress', key: 'agents' } as const, [])
@@ -11,6 +12,8 @@ const panel = atom({ plugin: 'duo-progress', key: 'panel' } as const, {
   openIds: [] as string[],
 })
 const now = atom({ plugin: 'duo-progress', key: 'now' } as const, 0)
+// This session's Codex jobs, kept apart from `agents`: they are read from disk, not followed by hooks.
+const codex = atom({ plugin: 'duo-progress', key: 'codex' } as const, [] as AgentRun[])
 // The subscription windows the host reports (`$.session.usage()`, `session.measure`).
 type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 const limits = atom({ plugin: 'duo-progress', key: 'limits' } as const, [] as Limit[])
@@ -1200,6 +1203,21 @@ export const cardCostume = (title: string, type: string, fallback: string): stri
   }
   return fallback
 }
+// Which Codex icon a job wears: from the same title words as the crabs' costumes, grouped; a review job is a review.
+const CODEX_LOOKS: [look: string, costumes: string[]][] = [
+  ['codex-review', ['monocle', 'judge']],
+  ['codex-check', ['detective', 'cyborg', 'hardhat']],
+  ['codex-fix', ['doctor', 'fireninja', 'viking', 'cleaner']],
+  ['codex-write', ['robot', 'quill', 'librarian', 'bulb', 'artist']],
+  ['codex-search', ['explorer', 'scientist', 'wizard']],
+  ['codex-ship', ['rocket']],
+]
+export const codexCostume = (title: string, model: string): string => {
+  if (model === 'Codex review') return 'codex-review'
+  if (/\bgates?\b/i.test(title)) return 'codex-check'
+  const c = cardCostume(title, CODEX_TYPE, 'other')
+  return CODEX_LOOKS.find(([, costumes]) => costumes.includes(c))?.[0] ?? 'codex'
+}
 // Cards that wear the same costume still tell apart by the colour of the crab.
 const CRAB_TINTS = ['#D97757', '#4F9BD9', '#3FA796', '#9B7BDB', '#E0679A', '#D9A82B']
 
@@ -1284,8 +1302,29 @@ const CRAB_CSS = `<style>
 .c-judge.run .it{transform-origin:100% 100%;animation:twist .5s ease-in-out infinite}
 .c-explore.run .it{transform-origin:50% 100%;animation:fence .5s ease-in-out infinite}
 @keyframes fence{50%{transform:rotate(25deg)}}
+[class*=c-codex].run .ant,.c-codex.run .star{animation:blink 1s steps(1) infinite}
+.c-codex-review.run .it{animation:sweep 1s ease-in-out infinite}
+@keyframes sweep{50%{transform:translateX(-6px)}}
+.c-codex-check.run .c1,.c-codex-write.run .c1,.c-codex-search.run .c1{animation:in1 1.5s steps(1) infinite}
+.c-codex-check.run .c2,.c-codex-write.run .c2{animation:in2 1.5s steps(1) infinite}
+.c-codex-check.run .c3,.c-codex-write.run .c3,.c-codex-search.run .c3{animation:in3 1.5s steps(1) infinite}
+@keyframes in1{0%{opacity:0}20%{opacity:1}}@keyframes in2{0%{opacity:0}45%{opacity:1}}@keyframes in3{0%{opacity:0}70%{opacity:1}}
+.c-codex-fix.run .it{transform-origin:50% 100%;animation:fence .5s ease-in-out infinite}
+.c-codex-search.run .sweep{animation:radar 1s linear infinite alternate}
+@keyframes radar{0%{transform:translateX(-7px)}100%{transform:translateX(8px)}}
+.c-codex-ship.run .up{animation:lift 1s ease-in infinite}
+@keyframes lift{80%{transform:translateY(-4px);opacity:1}90%{opacity:0}}
 @media (prefers-reduced-motion: reduce){.run,.run g{animation:none!important}}
 </style>`
+
+// The Codex terminal: antenna, screen and legs that walk like the crabs'. The body colour and the big symbol on the
+// screen say what the job is: at card size a small prop alone does not read.
+const codexBody = (f: Fill, body: string): void => {
+  f(14, 4, 2, 3, body); f(13, 2, 4, 2, body, 'ant')
+  f(3, 7, 24, 16, body)
+  f(5, 9, 20, 12, '#0D1F1A')
+  f(7, 23, 4, 3, body, 'la'); f(19, 23, 4, 3, body, 'lb')
+}
 
 export const COSTUMES: Record<string, (f: Fill, t: string) => void> = {
   // Fable: astronaut in a glass dome; floats instead of walking, the antenna and the star blink.
@@ -1497,6 +1536,44 @@ export const COSTUMES: Record<string, (f: Fill, t: string) => void> = {
     stamp(f, 3, 2, ['.w.w.', '..w..', 'wwwww', '..w..', '.w.w.'], { w: '#BFEFFF' }, 'star'); f(20, 3, 1, 1, '#E6F7FF', 'star')
   },
   other: f => crabBody(f),
+  // Codex (not a crab): one terminal on legs, a colour and a symbol per kind of job.
+  codex: f => {
+    codexBody(f, '#10A37F')
+    stamp(f, 7, 11, ['ww....', '.ww...', '..ww..', '...ww.', '..ww..', '.ww...', 'ww....'], { w: '#FFFFFF' })
+    f(15, 17, 8, 2, '#8AF0C8', 'star')
+  },
+  // Review: a magnifying glass sweeps across.
+  'codex-review': f => {
+    codexBody(f, '#D0505A')
+    stamp(f, 12, 10, ['.yyyy...', 'yy..yy..', 'y....y..', 'y....y..', 'yy..yy..', '.yyyyy..', '.....yy.', '......yy'], { y: '#FFD45C' }, 'it')
+  },
+  // Gate, test, verify, audit: a big tick is drawn stroke by stroke.
+  'codex-check': f => {
+    codexBody(f, '#D9A22B')
+    stamp(f, 8, 14, ['gg...', 'ggg..', '.ggg.', '..ggg'], { g: '#5EF08A' }, 'c1')
+    stamp(f, 13, 13, ['...gg', '..ggg', '.ggg.', 'ggg..'], { g: '#5EF08A' }, 'c2')
+    stamp(f, 17, 10, ['...gg', '..ggg', '.ggg.'], { g: '#5EF08A' }, 'c3')
+  },
+  // Fix, debug, refactor: a wrench turns.
+  'codex-fix': f => {
+    codexBody(f, '#E8743B')
+    stamp(f, 11, 10, ['ww....ww', 'ww....ww', 'wwwwwwww', '.wwwwww.', '...ww...', '...ww...', '...ww...', '..wwww..'], { w: '#F1F2F4' }, 'it')
+  },
+  // Build, write: code is typed line by line.
+  'codex-write': f => {
+    codexBody(f, '#3F7FE0')
+    f(7, 11, 11, 2, '#8AF0C8', 'c1'); f(9, 14, 14, 2, '#FFFFFF', 'c2'); f(9, 17, 8, 2, '#FFD45C', 'c3')
+  },
+  // Search, research, plan: a radar line crosses the screen.
+  'codex-search': f => {
+    codexBody(f, '#8A63D2')
+    f(8, 12, 3, 3, '#8FD3FF', 'c1'); f(19, 16, 3, 3, '#8FD3FF', 'c3'); f(14, 10, 2, 10, '#8AF0C8', 'sweep')
+  },
+  // Deploy, release: a rocket takes off.
+  'codex-ship': f => {
+    codexBody(f, '#D9588F')
+    stamp(f, 11, 9, ['...ww...', '..wwww..', '..wbbw..', '..wbbw..', '..wwww..', '.rwwwwr.', 'rr.yy.rr', '...oo...'], { w: '#F4F3EE', b: '#4F8CF5', r: '#FF5A5F', y: '#FFD45C', o: '#F08A2C' }, 'up')
+  },
 }
 
 // The duo tiers reuse an existing crab; their own colour still tints it.
@@ -1772,6 +1849,8 @@ export const detailLines = (a: AgentRun, at: number): string[] => {
   const s = tr()
   const tier = tierOf(a.type)
   const state = a.status === 'running' ? s.isRunning : isLimited(a) ? s.limitWord : isStopped(a) ? s.stoppedWord : a.status === 'failed' ? s.failed : s.isFinished
+  if (a.type === CODEX_TYPE)
+    return [`${s.model}: ${a.model}`, `${s.task}: ${a.description}`, `${s.status}: ${state}${a.action ? ` · ${a.action}` : ''} · ${fmtTime(elapsed(a, at))}`, ...(a.result ? [a.result] : [])]
   const lines = [
     `${s.model}: ${plannedModel(a) ? `${s.ranAs} ` : ''}${cardModel(a)}${mainMark(a)}${a.model ? ` (${a.model})` : ''}${plannedModel(a) ? ` · ${s.plannedAs} ${plannedModel(a)}` : ''}`,
     `${s.agentType}: ${a.type}${tier === 'other' ? '' : ` · ${tierWord(tier)}`}`,
@@ -2085,6 +2164,8 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number, o: PlanO
           : a.status === 'running'
             ? a.stepTotal
               ? `${s.stepWord} ${stepsDone(a)}/${a.stepTotal}${a.stepNote ? ` · ${a.stepNote}` : ''}`
+              : a.type === CODEX_TYPE
+              ? `${a.action ? `${a.action} · ` : ''}${fmtTime(elapsed(a, at))}`
               : (a.action ?? (isGateType(a.type) ? `${(s.role as Record<string, string>)[tier] ?? tier} · ${s.thinking} ${fmtTime(at - (a.lastAt ?? a.startedAt))}` : fmtTime(elapsed(a, at))))
             : silent ? `${s.noReport} · ${fmtTime(elapsed(a, at))}` : fmtTime(elapsed(a, at))
     const sub = `${roundTag}${subBody}`
@@ -2096,7 +2177,7 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number, o: PlanO
     // Model and effort are never cut: a line that is too long gives up "ran as" first, then writes "main model" as "*"; the hover keeps all of it.
     const shortLine = [modelText, ...(a ? [`${cardModel(a)}${mainMark(a)}`, `${cardModel(a)}${a.mainModel ? '*' : ''}`, `${cardModel(a).replace(' · ', '·')}${a.mainModel ? '*' : ''}`, `${cardModel(a).replace(/(?: [\d.]+)? · /, '·')}${a.mainModel ? '*' : ''}`] : [])]
     const modelLine = shortLine.find(t => textWidth(t, 11.5) <= room) ?? shortLine[shortLine.length - 1]
-    const bars = a?.status === 'running' ? Math.min(10, Math.floor((room - textWidth(modelLine, 11.5) - 6) / 5)) : 0
+    const bars = a?.status === 'running' && a.type !== CODEX_TYPE ? Math.min(10, Math.floor((room - textWidth(modelLine, 11.5) - 6) / 5)) : 0
     const pulseOn = bars >= 4
     const spark = (() => {
       if (!a || !pulseOn) return ''
@@ -2132,7 +2213,7 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number, o: PlanO
     if (pulseOn) seen.add('pulse')
     cards.push(`<g${dim}>${clashTitle}<rect class="tile" x="${mx(W, to.x, cw)}" y="${to.y}" width="${cw}" height="${ch}" rx="8"/>
 <rect x="${mx(W, to.x, cw)}" y="${to.y}" width="${cw}" height="${ch}" rx="8" fill="none" stroke="${edge}" stroke-width="${status === 'planned' ? 1 : 1.6}"${status === 'planned' ? ' stroke-dasharray="4 3"' : ''}/>
-${rowCrab(W, to.x + 6, to.y + Math.round((ch - 31) / 2) - 2, rich ? cardCostume(r.title, a ? a.type : r.tier, a ? costumeOf(a.type) : tier) : 'other', !a, status === 'running').replaceAll('#D97757', CRAB_TINTS[(i + (o.tintFrom ?? 0)) % CRAB_TINTS.length])}
+${rowCrab(W, to.x + 6, to.y + Math.round((ch - 31) / 2) - 2, a?.type === CODEX_TYPE ? codexCostume(r.title, a.model) : rich ? cardCostume(r.title, a ? a.type : r.tier, a ? costumeOf(a.type) : tier) : 'other', !a, status === 'running').replaceAll('#D97757', CRAB_TINTS[(i + (o.tintFrom ?? 0)) % CRAB_TINTS.length])}
 ${titleLines(cardLabel(r), 12, Math.max(30, cw - 64)).slice(0, 2).map((line, k) => T(W, 't', to.x + 44, to.y + 20 + k * 13, 12, 600, line, 'start')).join('')}
 ${subText}${model}${why}${spark}${loopMark}${bar}
 ${statusMark(mx(W, to.x + cw - 12), to.y + 12, status === 'stalled' ? 'planned' : status, edge)}${clashDot}</g>`)
@@ -2341,6 +2422,32 @@ const ctxBar = (pct: number, width: number): string => {
 const STATUS_GLYPH: Record<string, string> = { running: '●', done: '✓', failed: '✗', planned: '◷' }
 
 // Opens the agents pane, or closes it when it is up; true when it ends up open.
+// Reads this session's Codex jobs from disk; writes (and so redraws) only when a card changes.
+async function refreshCodex($: EngineInterface): Promise<void> {
+  try {
+    const home = await $.env.get('HOME')
+    if (!home) return
+    const data = `${home}/.claude/plugins/data`
+    const sessionId = await $.session.id()
+    const rows: AgentRun[] = []
+    for (const d of await $.fs.list(data)) {
+      if (!d.name.startsWith('codex')) continue
+      const state = `${data}/${d.name}/state`
+      for (const w of await $.fs.list(state).catch(() => [])) {
+        const raw = await $.fs.read(`${state}/${w.name}/state.json`).catch(() => null)
+        for (const job of typeof raw === 'string' ? codexJobs(raw, sessionId) : []) {
+          const pid = job.status === 'running' && typeof job.pid === 'number' && job.pid > 0 ? job.pid : null
+          // Only a clear "no such process" marks the job gone: a check that could not run proves nothing.
+          const isGone = pid !== null && (await $.process.run(['kill', '-0', String(pid)]).then(r => r.exitCode !== 0).catch(() => false))
+          rows.push(codexRun(job, isGone))
+        }
+      }
+    }
+    rows.sort((a, b) => a.startedAt - b.startedAt)
+    if (JSON.stringify(rows) !== JSON.stringify(await read($, codex))) await update($, codex, () => rows)
+  } catch {}
+}
+
 async function togglePane($: EngineInterface): Promise<boolean> {
   const isOpen = (await $.ui.panes()).some(p => p.id === PANE)
   if (isOpen) {
@@ -2815,7 +2922,8 @@ export const register: Register = (on, options) => {
       isTicking = true
       $.clock.every(TICK_MS, () => {
         void (async () => {
-          const list = await readRows($)
+          await refreshCodex($)
+          const list = [...(await readRows($)), ...(await read($, codex))]
           const at = await $.clock.now()
           const cache = cacheLeft(await read($, cacheUntil), at)
           // With nothing running the pane redraws only when the cache minute changes.
@@ -2856,6 +2964,7 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: 'agents-info' }, async ($, e) => {
+    await refreshCodex($)
     // `/agents-info open` opens the panel, or brings it forward from behind another tab, without toggling it.
     if ((e.args ?? '').trim() === 'open') {
       const at = await $.clock.now()
@@ -3195,7 +3304,7 @@ export const register: Register = (on, options) => {
     const { Box, Text, Button } = ui
     const f = await readFlow($)
     // The panel shows the current run: for agents started outside a duo flow, those since its window began (older ones are in the receipts).
-    const list = inRun(f, await readRows($))
+    const list = inRun(f, [...(await readRows($)), ...(await read($, codex))].sort((a, b) => a.startedAt - b.startedAt))
     const p: Panel = await readPanel($)
     const at = Math.max(safeNum(await read($, now)), ...list.map(a => a.startedAt), 0)
 
@@ -3340,14 +3449,14 @@ export const register: Register = (on, options) => {
             {tier === 'other' ? a.type : tierWord(tier)} · {model}
             {round && !isRoundFirst ? ` · ${round}` : ''}
           </Text>
-          <Text wrap="truncate-end">
+          {a.type === CODEX_TYPE ? <Text dimColor wrap="truncate-end">{'  '}{a.action ? `${a.action} · ` : ''}{fmtTime(elapsed(a, at))}</Text> : <Text wrap="truncate-end">
             {'  '}
             {progress === null ? <Text dimColor>{ctxBar(ctx, barW)}</Text> : <Text color={color}>{ctxBar(progress * 100, barW)}</Text>}
             <Text dimColor>
               {' '}
               {steps}{s.ctx} {ctx}% · {fmtTokens(a.contextTokens)} ≈{fmtCost(a.costUsd)} {fmtTime(elapsed(a, at))}
             </Text>
-          </Text>
+          </Text>}
           {toggleRow(a)}
           {detailsBlock(a)}
         </Box>
