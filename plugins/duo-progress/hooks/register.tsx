@@ -1332,6 +1332,8 @@ const CRAB_CSS = `<style>
 .c-codex-ship.run .up{animation:lift 1s ease-in infinite}
 @keyframes lift{80%{transform:translateY(-4px);opacity:1}90%{opacity:0}}
 @media (prefers-reduced-motion: reduce){.run,.run g{animation:none!important}}
+.c-gemini.run .star{animation:blink .5s steps(1) infinite -.25s}
+.c-gemini-write.run .it{animation:scan 1s steps(1) infinite}
 </style>`.replace(/(\.c-codex-(\w+)\.run)( [^,{]+)?/g, '$1$3,.c-gemini-$2.run$3').replace('[class*=c-codex].run .ant,.c-codex.run .star', '[class*=c-codex].run .ant,[class*=c-gemini].run .ant,.c-codex.run .star,.c-gemini.run .star,[class*=c-gemini].run .star')
 
 // The Codex terminal: antenna, screen and legs that walk like the crabs'. The body colour and the big symbol on the
@@ -1593,14 +1595,73 @@ export const COSTUMES: Record<string, (f: Fill, t: string) => void> = {
   },
 }
 
-// Gemini: the same terminals in blue, each with the sparkle that twinkles.
+// Gemini: its own character, a four-pointed sparkle with eyes and feet, in the CLI's blue; the props and the motion
+// follow the job, with the same animation hooks as the Codex ones.
 const GEMINI_BLUE = '#4285F4'
-const CODEX_BODY: Record<string, string> = { codex: '#10A37F', 'codex-review': '#D0505A', 'codex-check': '#D9A22B', 'codex-fix': '#E8743B', 'codex-write': '#3F7FE0', 'codex-search': '#8A63D2', 'codex-ship': '#D9588F' }
-for (const [look, body] of Object.entries(CODEX_BODY))
-  COSTUMES[look.replace('codex', 'gemini')] = (f, t) => {
-    COSTUMES[look]?.((x, y, w, h, c, cls) => f(x, y, w, h, c === body ? GEMINI_BLUE : c, cls), t)
-    stamp(f, 21, 0, ['..s..', '.sss.', 'sssss', '.sss.', '..s..'], { s: '#8AB4F8' }, 'star')
+// Gemini's mark is the four-pointed sparkle in a blue, purple and pink gradient: every figure is one (or two, or a few),
+// and the job shows in the prop and the motion. The body is a concave star drawn from a formula.
+const GEMINI_PURPLE = '#9B72CB'
+const GEMINI_PINK = '#D96570'
+const sparkle = (w: number, h: number): string[] =>
+  Array.from({ length: h }, (_, y) =>
+    Array.from({ length: w }, (_, x) => {
+      const inside = (Math.abs((x + 0.5 - w / 2) / (w / 2))) ** 0.75 + (Math.abs((y + 0.5 - h / 2) / (h / 2))) ** 0.75 <= 1
+      const t = (x + y) / (w + h)
+      return inside ? (t < 0.42 ? 'a' : t < 0.68 ? 'b' : 'c') : '.'
+    }).join(''),
+  )
+const GRADIENT = { a: GEMINI_BLUE, b: GEMINI_PURPLE, c: GEMINI_PINK }
+const geminiBody = (f: Fill, kind: 'one' | 'twins' | 'orbit' = 'one'): void => {
+  const eyes = (x: number, y: number, gap: number, tall: number) => { f(x, y, 2, tall, '#FFFFFF'); f(x + gap, y, 2, tall, '#FFFFFF'); f(x + 1, y + tall - 2, 1, 2, INK); f(x + gap + 1, y + tall - 2, 1, 2, INK) }
+  const feet = (x: number, y: number, gap: number, size: number) => { f(x, y, size, size, '#6B4FA8', 'la'); f(x + gap, y, size, size, '#6B4FA8', 'lb') }
+  if (kind === 'twins') {
+    for (const x of [1, 17]) { stamp(f, x, 8, sparkle(12, 12), GRADIENT); eyes(x + 3, 12, 4, 2); feet(x + 2, 21, 5, 2) }
+    return
   }
+  if (kind === 'orbit') {
+    stamp(f, 7, 7, sparkle(16, 15), GRADIENT); eyes(12, 13, 5, 3); feet(12, 22, 5, 3)
+    stamp(f, 0, 2, GEMINI_SPARKLE, { s: GEMINI_BLUE }, 'c1'); stamp(f, 25, 4, GEMINI_SPARKLE, { s: GEMINI_PURPLE }, 'c2'); stamp(f, 24, 21, GEMINI_SPARKLE, { s: GEMINI_PINK }, 'c3')
+    return
+  }
+  stamp(f, 5, 5, sparkle(20, 18), GRADIENT); eyes(11, 13, 7, 3); feet(11, 24, 6, 3)
+}
+const GEMINI_SPARKLE = ['..s..', '.sss.', 'sssss', '.sss.', '..s..']
+COSTUMES.gemini = f => {
+  geminiBody(f)
+  stamp(f, 1, 1, GEMINI_SPARKLE, { s: GEMINI_BLUE }, 'star'); stamp(f, 25, 21, GEMINI_SPARKLE, { s: GEMINI_PINK }, 'star')
+}
+// Review: a magnifying glass sweeps across.
+COSTUMES['gemini-review'] = f => {
+  geminiBody(f, 'twins')
+  stamp(f, 0, 17, ['.yyyy.', 'y....y', 'y....y', 'y....y', '.yyyy.', '....yy', '.....y'], { y: '#E0A100' }, 'it')
+}
+// Gate, test, verify: a tick is drawn stroke by stroke.
+COSTUMES['gemini-check'] = f => {
+  geminiBody(f, 'one')
+  stamp(f, 22, 3, ['gg...', 'ggg..', '.ggg.'], { g: '#34C759' }, 'c1')
+  stamp(f, 24, 3, ['..ggg', '..ggg', '.ggg.'], { g: '#34C759' }, 'c2')
+  stamp(f, 26, 0, ['.gg', 'ggg'], { g: '#34C759' }, 'c3')
+}
+// Fix: a wrench turns.
+COSTUMES['gemini-fix'] = f => {
+  geminiBody(f, 'one')
+  stamp(f, 25, 12, ['w.w', 'www', '.w.', '.w.', '.w.', 'www'], { w: '#5B6472' }, 'it')
+}
+// Write: a pencil writes lines that appear one after another.
+COSTUMES['gemini-write'] = f => {
+  geminiBody(f, 'one')
+  f(0, 18, 6, 1, '#2BB589', 'c1'); f(0, 21, 8, 1, '#5B6472', 'c2'); f(0, 24, 5, 1, '#E0A100', 'c3')
+  stamp(f, 25, 17, ['.p', 'pp', 'p.', 'p.', 'y.'], { p: '#F2B134', y: '#222' }, 'it')
+}
+// Search, research: dots blink around it and a beam sweeps.
+COSTUMES['gemini-search'] = f => {
+  geminiBody(f, 'orbit')
+}
+// Deploy, release: a rocket takes off.
+COSTUMES['gemini-ship'] = f => {
+  geminiBody(f, 'one')
+  stamp(f, 23, 7, ['.ww.', 'wwww', 'wbbw', 'wwww', 'rwwr', '.yy.', '.oo.'], { w: '#8A93A3', b: '#4F8CF5', r: '#FF5A5F', y: '#FFB020', o: '#F08A2C' }, 'up')
+}
 
 // The duo tiers reuse an existing crab; their own colour still tints it.
 export const COSTUME_ALIAS: Record<string, string> = {
