@@ -40,6 +40,10 @@ Every card has a crab. Its costume follows the label prefix before the first col
 
 Jobs started from this session through the Codex plugin (`codex@openai-codex`) get their own cards, with an animated terminal instead of a crab; its colour and screen follow the job (review, check, fix, write, search, ship): what the job is, its phase and time, and how it ended. The panel reads the plugin's job files under `~/.claude/plugins/data/` and runs `kill -0` to tell a job whose process is gone. The cards are not in the token and cost totals. The header also shows the account's Codex usage window, as of Codex's last turn. The card names the model and effort the thread ran with, and Details lists the brief, tokens, context, commands, the latest actions and note or the answer, read from the job log and the rollout file under `~/.codex/sessions`. A finished `codex:codex-rescue` agent that only handed over a job gets no card (it still counts, cost included). Jobs from the Codex app or CLI are not listed.
 
+## Gemini sessions
+
+Sessions of the Gemini CLI written to since the panel started get cards too, in blue with a sparkle: the model, the first request, the latest tool calls and note or answer, read from `~/.gemini/tmp/*/chats/*.jsonl`. A session counts as working while its file was written to in the last 90 seconds. The CLI does not say which Claude session ran it, so a Gemini run from any terminal shows. Tokens are those of the last request. Gemini keeps no usage limit on disk, so there is no meter for it.
+
 ## Tools it adds
 
 - `mcp__duo-progress__progress`: the orchestrator reports the plan (each task optionally with a `stage` name), phase and accepted tasks. Only the main session can: a call from a subagent is ignored, so a worker cannot rename, finish or reset the flow.

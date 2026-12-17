@@ -4,6 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { AgentRun, Flow, Panel, Phase, PlannedTask } from '../types'
 import { CODEX_TYPE, codexJobs, codexLimits, codexLog, codexRun, codexThread, isForwarded } from './codex'
 import type { CodexJob, CodexThread } from './codex'
+import { GEMINI_LIVE_MS, GEMINI_TYPE, geminiRun } from './gemini'
 
 const flow = atom({ plugin: 'duo-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'duo-progress', key: 'agents' } as const, [])
@@ -15,6 +16,12 @@ const panel = atom({ plugin: 'duo-progress', key: 'panel' } as const, {
 const now = atom({ plugin: 'duo-progress', key: 'now' } as const, 0)
 // This session's Codex jobs, kept apart from `agents`: they are read from disk, not followed by hooks.
 const codex = atom({ plugin: 'duo-progress', key: 'codex' } as const, [] as AgentRun[])
+// Gemini CLI sessions seen since the panel started (the CLI names no Claude session), and when that was.
+const gemini = atom({ plugin: 'duo-progress', key: 'gemini' } as const, [] as AgentRun[])
+const panelStart = atom({ plugin: 'duo-progress', key: 'panelStart' } as const, 0)
+// Jobs and sessions of other agents, drawn as cards of their own.
+const isOther = (a: AgentRun): boolean => a.type === CODEX_TYPE || a.type === GEMINI_TYPE
+const otherRows = async ($: EngineInterface): Promise<AgentRun[]> => [...(await read($, codex)), ...(await read($, gemini))]
 // The subscription windows the host reports (`$.session.usage()`, `session.measure`).
 // `label`: a window of another account (Codex), drawn beside ours under this name.
 type Limit = { kind: string; percentUsed: number; resetsAt?: string; label?: string }
@@ -226,6 +233,7 @@ const STRINGS = {
     ctx: 'ctx',
     details: 'Details',
     lastSeen: 'last sign', canWrite: 'can write', readOnly: 'read-only', cachedWord: 'cached', outputWord: 'output', commandsWord: 'Commands', noteWord: 'Latest note', answerWord: 'Answer', logWord: 'Log',
+    lastRequest: 'Last request',
     model: 'Model',
     agentType: 'Agent',
     task: 'Task',
@@ -312,6 +320,7 @@ const STRINGS = {
     ctx: 'ctx',
     details: 'Детали',
     lastSeen: 'сигнал', canWrite: 'может писать', readOnly: 'только чтение', cachedWord: 'из кэша', outputWord: 'вывод', commandsWord: 'Команды', noteWord: 'Последняя заметка', answerWord: 'Ответ', logWord: 'Журнал',
+    lastRequest: 'Последний запрос',
     model: 'Модель',
     agentType: 'Агент',
     task: 'Задача',
@@ -398,6 +407,7 @@ const STRINGS = {
     ctx: 'הקשר',
     details: 'פרטים',
     lastSeen: 'אות אחרון', canWrite: 'יכול לכתוב', readOnly: 'קריאה בלבד', cachedWord: 'מהמטמון', outputWord: 'פלט', commandsWord: 'פקודות', noteWord: 'הערה אחרונה', answerWord: 'תשובה', logWord: 'יומן',
+    lastRequest: 'בקשה אחרונה',
     model: 'מודל',
     agentType: 'סוכן',
     task: 'משימה',
@@ -1322,7 +1332,7 @@ const CRAB_CSS = `<style>
 .c-codex-ship.run .up{animation:lift 1s ease-in infinite}
 @keyframes lift{80%{transform:translateY(-4px);opacity:1}90%{opacity:0}}
 @media (prefers-reduced-motion: reduce){.run,.run g{animation:none!important}}
-</style>`
+</style>`.replace(/(\.c-codex-(\w+)\.run)( [^,{]+)?/g, '$1$3,.c-gemini-$2.run$3').replace('[class*=c-codex].run .ant,.c-codex.run .star', '[class*=c-codex].run .ant,[class*=c-gemini].run .ant,.c-codex.run .star,.c-gemini.run .star,[class*=c-gemini].run .star')
 
 // The Codex terminal: antenna, screen and legs that walk like the crabs'. The body colour and the big symbol on the
 // screen say what the job is: at card size a small prop alone does not read.
@@ -1582,6 +1592,15 @@ export const COSTUMES: Record<string, (f: Fill, t: string) => void> = {
     stamp(f, 11, 9, ['...ww...', '..wwww..', '..wbbw..', '..wbbw..', '..wwww..', '.rwwwwr.', 'rr.yy.rr', '...oo...'], { w: '#F4F3EE', b: '#4F8CF5', r: '#FF5A5F', y: '#FFD45C', o: '#F08A2C' }, 'up')
   },
 }
+
+// Gemini: the same terminals in blue, each with the sparkle that twinkles.
+const GEMINI_BLUE = '#4285F4'
+const CODEX_BODY: Record<string, string> = { codex: '#10A37F', 'codex-review': '#D0505A', 'codex-check': '#D9A22B', 'codex-fix': '#E8743B', 'codex-write': '#3F7FE0', 'codex-search': '#8A63D2', 'codex-ship': '#D9588F' }
+for (const [look, body] of Object.entries(CODEX_BODY))
+  COSTUMES[look.replace('codex', 'gemini')] = (f, t) => {
+    COSTUMES[look]?.((x, y, w, h, c, cls) => f(x, y, w, h, c === body ? GEMINI_BLUE : c, cls), t)
+    stamp(f, 21, 0, ['..s..', '.sss.', 'sssss', '.sss.', '..s..'], { s: '#8AB4F8' }, 'star')
+  }
 
 // The duo tiers reuse an existing crab; their own colour still tints it.
 export const COSTUME_ALIAS: Record<string, string> = {
@@ -1856,14 +1875,14 @@ export const detailLines = (a: AgentRun, at: number): string[] => {
   const s = tr()
   const tier = tierOf(a.type)
   const state = a.status === 'running' ? s.isRunning : isLimited(a) ? s.limitWord : isStopped(a) ? s.stoppedWord : a.status === 'failed' ? s.failed : s.isFinished
-  if (a.type === CODEX_TYPE) {
+  if (isOther(a)) {
     const c = a.codex
     const seen = a.status === 'running' && a.lastAt !== undefined ? ` · ${s.lastSeen} ${fmtTime(at - a.lastAt)}` : ''
     return [
-      `${s.model}: ${cardModel(a)} · ${c?.review ? 'Codex review' : 'Codex'}${c?.isWrite === undefined ? '' : ` · ${c.isWrite ? s.canWrite : s.readOnly}`}`,
+      `${s.model}: ${cardModel(a)} · ${c?.tool === 'gemini' ? 'Gemini' : c?.review ? 'Codex review' : 'Codex'}${c?.isWrite === undefined ? '' : ` · ${c.isWrite ? s.canWrite : s.readOnly}`}`,
       `${s.task}: ${c?.brief ?? a.description}`,
       `${s.status}: ${state}${a.action ? ` · ${a.action}` : ''} · ${fmtTime(elapsed(a, at))}${seen}`,
-      ...(c?.tokens === undefined ? [] : [`${s.tokensWord.charAt(0).toUpperCase()}${s.tokensWord.slice(1)}: ${fmtTokens(c.tokens)}${c.cachedTokens === undefined || !c.tokens ? '' : ` (${Math.round((100 * c.cachedTokens) / c.tokens)}% ${s.cachedWord})`}${c.outputTokens === undefined ? '' : ` · ${s.outputWord} ${fmtTokens(c.outputTokens)}`}${c.ctxPct === undefined || !c.ctxMax ? '' : ` · ${s.ctx} ${c.ctxPct}% / ${fmtTokens(c.ctxMax)}`}`]),
+      ...(c?.tokens === undefined ? [] : [`${c.isLast ? s.lastRequest : `${s.tokensWord.charAt(0).toUpperCase()}${s.tokensWord.slice(1)}`}: ${fmtTokens(c.tokens)}${c.cachedTokens === undefined || !c.tokens ? '' : ` (${Math.round((100 * c.cachedTokens) / c.tokens)}% ${s.cachedWord})`}${c.outputTokens === undefined ? '' : ` · ${s.outputWord} ${fmtTokens(c.outputTokens)}`}${c.ctxPct === undefined || !c.ctxMax ? '' : ` · ${s.ctx} ${c.ctxPct}% / ${fmtTokens(c.ctxMax)}`}`]),
       ...(c?.commands ? [`${s.commandsWord}: ${c.commands}${c.failed ? ` · ${c.failed} ${s.failedN}` : ''}`, ...c.recent.map(r => `  ${r}`)] : []),
       ...(c?.note ? [`${s.noteWord}: ${c.note}`] : []),
       ...(c?.answer ? [`${s.answerWord}: ${c.answer}`] : []),
@@ -2184,7 +2203,7 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number, o: PlanO
           : a.status === 'running'
             ? a.stepTotal
               ? `${s.stepWord} ${stepsDone(a)}/${a.stepTotal}${a.stepNote ? ` · ${a.stepNote}` : ''}`
-              : a.type === CODEX_TYPE
+              : isOther(a)
               ? `${a.action ? `${a.action} · ` : ''}${fmtTime(elapsed(a, at))}`
               : (a.action ?? (isGateType(a.type) ? `${(s.role as Record<string, string>)[tier] ?? tier} · ${s.thinking} ${fmtTime(at - (a.lastAt ?? a.startedAt))}` : fmtTime(elapsed(a, at))))
             : silent ? `${s.noReport} · ${fmtTime(elapsed(a, at))}` : fmtTime(elapsed(a, at))
@@ -2197,7 +2216,7 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number, o: PlanO
     // Model and effort are never cut: a line that is too long gives up "ran as" first, then writes "main model" as "*"; the hover keeps all of it.
     const shortLine = [modelText, ...(a ? [`${cardModel(a)}${mainMark(a)}`, `${cardModel(a)}${a.mainModel ? '*' : ''}`, `${cardModel(a).replace(' · ', '·')}${a.mainModel ? '*' : ''}`, `${cardModel(a).replace(/(?: [\d.]+)? · /, '·')}${a.mainModel ? '*' : ''}`] : [])]
     const modelLine = shortLine.find(t => textWidth(t, 11.5) <= room) ?? shortLine[shortLine.length - 1]
-    const bars = a?.status === 'running' && a.type !== CODEX_TYPE ? Math.min(10, Math.floor((room - textWidth(modelLine, 11.5) - 6) / 5)) : 0
+    const bars = a?.status === 'running' && !isOther(a) ? Math.min(10, Math.floor((room - textWidth(modelLine, 11.5) - 6) / 5)) : 0
     const pulseOn = bars >= 4
     const spark = (() => {
       if (!a || !pulseOn) return ''
@@ -2233,7 +2252,7 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number, o: PlanO
     if (pulseOn) seen.add('pulse')
     cards.push(`<g${dim}>${clashTitle}<rect class="tile" x="${mx(W, to.x, cw)}" y="${to.y}" width="${cw}" height="${ch}" rx="8"/>
 <rect x="${mx(W, to.x, cw)}" y="${to.y}" width="${cw}" height="${ch}" rx="8" fill="none" stroke="${edge}" stroke-width="${status === 'planned' ? 1 : 1.6}"${status === 'planned' ? ' stroke-dasharray="4 3"' : ''}/>
-${rowCrab(W, to.x + 6, to.y + Math.round((ch - 31) / 2) - 2, a?.type === CODEX_TYPE ? codexCostume(r.title, a.codex?.review ? 'Codex review' : 'Codex') : rich ? cardCostume(r.title, a ? a.type : r.tier, a ? costumeOf(a.type) : tier) : 'other', !a, status === 'running').replaceAll('#D97757', CRAB_TINTS[(i + (o.tintFrom ?? 0)) % CRAB_TINTS.length])}
+${rowCrab(W, to.x + 6, to.y + Math.round((ch - 31) / 2) - 2, a && isOther(a) ? (a.type === GEMINI_TYPE ? codexCostume(r.title, 'Codex').replace('codex', 'gemini') : codexCostume(r.title, a.codex?.review ? 'Codex review' : 'Codex')) : rich ? cardCostume(r.title, a ? a.type : r.tier, a ? costumeOf(a.type) : tier) : 'other', !a, status === 'running').replaceAll('#D97757', CRAB_TINTS[(i + (o.tintFrom ?? 0)) % CRAB_TINTS.length])}
 ${titleLines(cardLabel(r), 12, Math.max(30, cw - 64)).slice(0, 2).map((line, k) => T(W, 't', to.x + 44, to.y + 20 + k * 13, 12, 600, line, 'start')).join('')}
 ${subText}${model}${why}${spark}${loopMark}${bar}
 ${statusMark(mx(W, to.x + cw - 12), to.y + 12, status === 'stalled' ? 'planned' : status, edge)}${clashDot}</g>`)
@@ -2483,6 +2502,33 @@ async function refreshCodexUsage($: EngineInterface, home: string): Promise<void
       if (JSON.stringify(found) !== JSON.stringify(await read($, codexUsage))) await update($, codexUsage, () => found)
       return
     }
+  } catch {}
+}
+
+// Sessions of the Gemini CLI written to since the panel started; a session does not say which Claude session ran it.
+async function refreshGemini($: EngineInterface): Promise<void> {
+  try {
+    const home = await $.env.get('HOME')
+    if (!home) return
+    const at = await $.clock.now()
+    const start = await update($, panelStart, v => v || at).then(() => read($, panelStart))
+    const root = `${home}/.gemini/tmp`
+    const rows: AgentRun[] = []
+    for (const d of await $.fs.list(root)) {
+      if (d.kind !== 'dir') continue
+      const dir = `${root}/${d.name}/chats`
+      for (const f of await $.fs.list(dir).catch(() => [])) {
+        if (!f.name.endsWith('.jsonl') || !(f.mtimeMs >= start)) continue
+        const path = `${dir}/${f.name}`
+        // The header is the first line; the first request can come after many notices, so it is searched for.
+        const head = `${(await $.process.run(['head', '-n', '1', path])).stdout}\n${(await $.process.run(['grep', '-m1', '"type":"user"', path])).stdout}`
+        const tail = (await $.process.run(['tail', '-c', '400000', path])).stdout
+        const run = geminiRun(head, tail, f.mtimeMs, at, start)
+        if (run) rows.push(run)
+      }
+    }
+    rows.sort((a, b) => a.startedAt - b.startedAt)
+    if (JSON.stringify(rows) !== JSON.stringify(await read($, gemini))) await update($, gemini, () => rows)
   } catch {}
 }
 
@@ -2991,7 +3037,8 @@ export const register: Register = (on, options) => {
       $.clock.every(TICK_MS, () => {
         void (async () => {
           await refreshCodex($)
-          const list = [...(await readRows($)), ...(await read($, codex))]
+          await refreshGemini($)
+          const list = [...(await readRows($)), ...(await otherRows($))]
           const at = await $.clock.now()
           const cache = cacheLeft(await read($, cacheUntil), at)
           // With nothing running the pane redraws only when the cache minute changes.
@@ -3033,6 +3080,7 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'agents-info' }, async ($, e) => {
     await refreshCodex($)
+    await refreshGemini($)
     // `/agents-info open` opens the panel, or brings it forward from behind another tab, without toggling it.
     if ((e.args ?? '').trim() === 'open') {
       const at = await $.clock.now()
@@ -3372,7 +3420,7 @@ export const register: Register = (on, options) => {
     const { Box, Text, Button } = ui
     const f = await readFlow($)
     // The panel shows the current run: for agents started outside a duo flow, those since its window began (older ones are in the receipts).
-    const list = inRun(f, [...(await readRows($)), ...(await read($, codex))].sort((a, b) => a.startedAt - b.startedAt))
+    const list = inRun(f, [...(await readRows($)), ...(await otherRows($))].sort((a, b) => a.startedAt - b.startedAt))
     const p: Panel = await readPanel($)
     const at = Math.max(safeNum(await read($, now)), ...list.map(a => a.startedAt), 0)
 
@@ -3520,7 +3568,7 @@ export const register: Register = (on, options) => {
             {tier === 'other' ? a.type : tierWord(tier)} · {model}
             {round && !isRoundFirst ? ` · ${round}` : ''}
           </Text>
-          {a.type === CODEX_TYPE ? <Text dimColor wrap="truncate-end">{'  '}{a.action ? `${a.action} · ` : ''}{fmtTime(elapsed(a, at))}</Text> : <Text wrap="truncate-end">
+          {isOther(a) ? <Text dimColor wrap="truncate-end">{'  '}{a.action ? `${a.action} · ` : ''}{fmtTime(elapsed(a, at))}</Text> : <Text wrap="truncate-end">
             {'  '}
             {progress === null ? <Text dimColor>{ctxBar(ctx, barW)}</Text> : <Text color={color}>{ctxBar(progress * 100, barW)}</Text>}
             <Text dimColor>

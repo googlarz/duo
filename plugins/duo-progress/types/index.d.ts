@@ -36,6 +36,10 @@ export type AgentStatus = 'running' | 'done' | 'failed'
 
 /** What only a Codex job has, for its Details. */
 export type CodexInfo = {
+  /** Set for a Gemini session; unset for Codex. */
+  tool?: 'gemini'
+  /** The tokens are those of the last request, not a sum. */
+  isLast?: boolean
   review: boolean
   brief: string
   answer?: string
@@ -128,6 +132,8 @@ declare module 'claude-code' {
       agents: AgentRun[]
       codex: AgentRun[]
       codexUsage: Limit[]
+      gemini: AgentRun[]
+      panelStart: number
       panel: Panel
       now: number
       limits: Limit[]
