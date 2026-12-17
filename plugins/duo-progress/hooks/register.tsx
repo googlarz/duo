@@ -2418,7 +2418,7 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
     const l = lim.find(x => x.kind === kind)
     if (!l || !Number.isFinite(l.percentUsed) || hasReset(l, nowMs)) return []
     const at = l.resetsAt ? Date.parse(l.resetsAt) : Number.NaN
-    const reset = kind === 'five_hour' && nowMs && Number.isFinite(at) && at > nowMs ? `${tr().resetsIn} ${timeLeft(at - nowMs)}` : ''
+    const reset = (kind === 'five_hour' || l.label) && nowMs && Number.isFinite(at) && at > nowMs ? `${tr().resetsIn} ${timeLeft(at - nowMs)}` : ''
     // `raw` is what the thresholds read: 79.6% rounds to 80 but is not at the cap yet.
     return [{ short, pct: Math.max(0, Math.min(100, Math.round(l.percentUsed))), raw: l.percentUsed, reset, isOther: !!l.label }]
   })
