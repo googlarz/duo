@@ -2388,11 +2388,13 @@ const C_FAIL = '#E5484D'
 const C_CHECK = '#D4A24C'
 // The account's other windows (Codex) are drawn in their own colour until a threshold turns the bar amber or red.
 const C_OTHER = '#9B8AF5'
-// Codex is marked by the OpenAI mark (path from the Simple Icons set, 24×24), filled in the Codex colour.
+// Each provider's meters carry its mark in its own colour: the OpenAI and Anthropic marks (paths from the Simple Icons set, 24×24).
 const ICON_W = 15
 const OPENAI_PATH = 'M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z'
-const knot = (left: number, color: string): string =>
-  `<g transform="translate(${left} 10) scale(${ICON_W / 24})" fill="${color}"><title>Codex</title><path d="${OPENAI_PATH}"/></g>`
+const ANTHROPIC_PATH = 'M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z'
+const C_CLAUDE = '#D97757'
+const mark = (left: number, path: string, color: string, name: string): string =>
+  `<g transform="translate(${left} 10) scale(${ICON_W / 24})" fill="${color}"><title>${name}</title><path d="${path}"/></g>`
 const GP = 6
 const MAX_FINISHED_ROWS = 60
 
@@ -2434,7 +2436,7 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
     const reset = ''
     // `raw` is what the thresholds read: 79.6% rounds to 80 but is not at the cap yet.
     return [{ short, left, alt: l.label ? label.split(' ')[0] : label, pct: Math.max(0, Math.min(100, Math.round(l.percentUsed))), raw: l.percentUsed, reset, isOther: !!l.label }]
-  })
+  }).map((it, i, all) => ({ ...it, mark: it.isOther ? 'openai' : all.findIndex(x => !x.isOther) === i ? 'claude' : '' }))
   if (!items.length) return { source: '', width: 0 }
   // The meters leave the title its minimum room. On a narrow pane they give up the reset time, then the cap pill (the
   // colour still says it), then most of the bar.
@@ -2451,13 +2453,15 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
       const left = isCompact ? '' : it.left
       const nameW = it.isOther && short === 'Codex' ? ICON_W : Math.ceil(textWidth(short, 11.5)) + 1
       const leftW = left ? 5 + Math.ceil(textWidth(left, 11)) + 1 : 0
-      const labelW = nameW + leftW
+      // The Anthropic mark leads the first of our own windows; the OpenAI mark stands in for Codex's name.
+      const pre = it.mark === 'claude' ? ICON_W + 5 : 0
+      const labelW = pre + nameW + leftW
       const pctW = textWidth(pctText, 11.5)
       // From 80% a small pill says the window is at its cap: duo's guard is acting.
       const capW = withCap && !it.isOther && it.raw >= LIMIT_WARN_PCT ? Math.ceil(textWidth(tr().capWord, 9.5)) + 10 : 0
       const capX = x + labelW + 8 + BAR + 5 + pctW + 5
       const reset = withReset ? it.reset : ''
-      const at = { ...it, short, left, reset, nameW, pctText, capW, capX, x, barX: x + labelW + 8, pctX: x + labelW + 8 + BAR + 5, resetX: x + labelW + 8 + BAR + 5 + pctW + (capW ? 5 + capW : 0) + 10 }
+      const at = { ...it, short, left, reset, nameW, pre, pctText, capW, capX, x, barX: x + labelW + 8, pctX: x + labelW + 8 + BAR + 5, resetX: x + labelW + 8 + BAR + 5 + pctW + (capW ? 5 + capW : 0) + 10 }
       placed.push(at)
       x = reset ? at.resetX + textWidth(reset, 11) : at.pctX + pctW + (capW ? 5 + capW : 0)
     }
@@ -2473,9 +2477,10 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
   const x0 = GP
   const out = placed.map(it => {
     const color = it.raw >= LIMIT_HIGH_PCT ? C_FAIL : it.raw >= LIMIT_WARN_PCT ? C_CHECK : it.isOther ? C_OTHER : C_DONE
-    const tint = it.isOther ? ` style="fill:${C_OTHER}"` : ''
     const fill = Math.max(it.pct ? 3 : 0, Math.round((BAR * it.pct) / 100))
-    return `${it.isOther && it.short === 'Codex' ? knot(mx(W, x0 + it.x, ICON_W), C_OTHER) : T(W, 's', x0 + it.x, 21, 11.5, 500, it.short, 'start', tint)}${it.left ? T(W, 'm', x0 + it.x + it.nameW + 5, 21, 11, 500, it.left, 'start', ` font-variant-numeric="tabular-nums"${tint}`) : ''}<rect class="k" x="${mx(W, x0 + it.barX, BAR)}" y="14" width="${BAR}" height="6" rx="3"/>${fill ? `<rect x="${mx(W, x0 + it.barX, fill)}" y="14" width="${fill}" height="6" rx="3" fill="${color}"/>` : ''}${T(W, 't', x0 + it.pctX, 21, 11.5, 600, it.pctText, 'start', ' font-variant-numeric="tabular-nums"')}${it.capW ? `<g><title>${xml(tr().capHint)}</title><rect x="${mx(W, x0 + it.capX, it.capW)}" y="10.5" width="${it.capW}" height="14" rx="7" fill="${color}"/><text x="${mx(W, x0 + it.capX + it.capW / 2)}" y="20.6" text-anchor="middle" font-family="${FONT}" font-size="9.5" font-weight="700" style="fill:${inkOn(color)}">${xml(tr().capWord)}</text></g>` : ''}${it.reset ? T(W, 'm', x0 + it.resetX, 21, 11, 400, it.reset, 'start', ' font-variant-numeric="tabular-nums"') : ''}`
+    const icon = it.mark === 'openai' ? mark(mx(W, x0 + it.x, ICON_W), OPENAI_PATH, C_OTHER, 'Codex') : it.mark === 'claude' ? mark(mx(W, x0 + it.x, ICON_W), ANTHROPIC_PATH, C_CLAUDE, 'Claude') : ''
+    const name = it.mark === 'openai' ? '' : T(W, 's', x0 + it.x + it.pre, 21, 11.5, 500, it.short, 'start')
+    return `${icon}${name}${it.left ? T(W, 'm', x0 + it.x + it.pre + it.nameW + 5, 21, 11, 500, it.left, 'start', ' font-variant-numeric="tabular-nums"') : ''}<rect class="k" x="${mx(W, x0 + it.barX, BAR)}" y="14" width="${BAR}" height="6" rx="3"/>${fill ? `<rect x="${mx(W, x0 + it.barX, fill)}" y="14" width="${fill}" height="6" rx="3" fill="${color}"/>` : ''}${T(W, 't', x0 + it.pctX, 21, 11.5, 600, it.pctText, 'start', ' font-variant-numeric="tabular-nums"')}${it.capW ? `<g><title>${xml(tr().capHint)}</title><rect x="${mx(W, x0 + it.capX, it.capW)}" y="10.5" width="${it.capW}" height="14" rx="7" fill="${color}"/><text x="${mx(W, x0 + it.capX + it.capW / 2)}" y="20.6" text-anchor="middle" font-family="${FONT}" font-size="9.5" font-weight="700" style="fill:${inkOn(color)}">${xml(tr().capWord)}</text></g>` : ''}${it.reset ? T(W, 'm', x0 + it.resetX, 21, 11, 400, it.reset, 'start', ' font-variant-numeric="tabular-nums"') : ''}`
   })
   return { source: out.join(''), width: Math.ceil(x) }
 }
