@@ -2386,6 +2386,8 @@ const C_RUN = '#4F8CF5'
 const C_FAIL = '#E5484D'
 // A checker's FAIL: a finding, not a broken agent.
 const C_CHECK = '#D4A24C'
+// The account's other windows (Codex) are drawn in their own colour until a threshold turns the bar amber or red.
+const C_OTHER = '#9B8AF5'
 const GP = 6
 const MAX_FINISHED_ROWS = 60
 
@@ -2419,29 +2421,37 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
     if (!l || !Number.isFinite(l.percentUsed) || hasReset(l, nowMs)) return []
     const at = l.resetsAt ? Date.parse(l.resetsAt) : Number.NaN
     const hasLeft = nowMs && Number.isFinite(at) && at > nowMs
-    // The account's own windows name the time left ("Codex 4d 22h") in place of the window's length.
-    const short = l.label && hasLeft ? `${label.split(' ')[0]} ${timeLeft(at - nowMs)}` : label
-    const reset = kind === 'five_hour' && hasLeft ? `${tr().resetsIn} ${timeLeft(at - nowMs)}` : ''
+    // Every window names the time left to its reset ("2h 15m", "4d 22h", "Codex 4d 22h") in place of its length,
+    // which stays only while no reset is known.
+    const time = hasLeft ? timeLeft(at - nowMs) : ''
+    const short = l.label ? (time ? label.split(' ')[0] : label) : time || label
+    const left = l.label ? time : ''
+    const reset = ''
     // `raw` is what the thresholds read: 79.6% rounds to 80 but is not at the cap yet.
-    return [{ short, pct: Math.max(0, Math.min(100, Math.round(l.percentUsed))), raw: l.percentUsed, reset, isOther: !!l.label }]
+    return [{ short, left, alt: l.label ? label.split(' ')[0] : label, pct: Math.max(0, Math.min(100, Math.round(l.percentUsed))), raw: l.percentUsed, reset, isOther: !!l.label }]
   })
   if (!items.length) return { source: '', width: 0 }
   // The meters leave the title its minimum room. On a narrow pane they give up the reset time, then the cap pill (the
   // colour still says it), then most of the bar.
   const room = W - GP * 2 - TITLE_MIN - 12
-  const place = (BAR: number, withReset: boolean, withCap: boolean) => {
+  const place = (BAR: number, withReset: boolean, withCap: boolean, isCompact = false) => {
     const placed = []
     let x = 0
     for (const [k, it] of items.entries()) {
       if (k) x += 16
       const pctText = `${it.pct}%`
-      const labelW = textWidth(it.short, 11.5)
+      // The name, then the time left in a quieter weight; a hair of margin because digits run wider than measured.
+      const short = isCompact ? it.alt : it.short
+      const left = isCompact ? '' : it.left
+      const nameW = Math.ceil(textWidth(short, 11.5)) + 1
+      const leftW = left ? 5 + Math.ceil(textWidth(left, 11)) + 1 : 0
+      const labelW = nameW + leftW
       const pctW = textWidth(pctText, 11.5)
       // From 80% a small pill says the window is at its cap: duo's guard is acting.
       const capW = withCap && !it.isOther && it.raw >= LIMIT_WARN_PCT ? Math.ceil(textWidth(tr().capWord, 9.5)) + 10 : 0
-      const capX = x + labelW + 5 + BAR + 5 + pctW + 5
+      const capX = x + labelW + 8 + BAR + 5 + pctW + 5
       const reset = withReset ? it.reset : ''
-      const at = { ...it, reset, pctText, capW, capX, x, barX: x + labelW + 5, pctX: x + labelW + 5 + BAR + 5, resetX: x + labelW + 5 + BAR + 5 + pctW + (capW ? 5 + capW : 0) + 10 }
+      const at = { ...it, short, left, reset, nameW, pctText, capW, capX, x, barX: x + labelW + 8, pctX: x + labelW + 8 + BAR + 5, resetX: x + labelW + 8 + BAR + 5 + pctW + (capW ? 5 + capW : 0) + 10 }
       placed.push(at)
       x = reset ? at.resetX + textWidth(reset, 11) : at.pctX + pctW + (capW ? 5 + capW : 0)
     }
@@ -2451,12 +2461,15 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
   if (fit.x > room) fit = place(34, false, true)
   if (fit.x > room) fit = place(34, false, false)
   if (fit.x > room) fit = place(16, false, false)
+  // Last, the windows go back to their short names: the time left needs the room.
+  if (fit.x > room) fit = place(16, false, false, true)
   const { BAR, placed, x } = fit
   const x0 = W - GP - x
   const out = placed.map(it => {
-    const color = it.raw >= LIMIT_HIGH_PCT ? C_FAIL : it.raw >= LIMIT_WARN_PCT ? C_CHECK : C_DONE
+    const color = it.raw >= LIMIT_HIGH_PCT ? C_FAIL : it.raw >= LIMIT_WARN_PCT ? C_CHECK : it.isOther ? C_OTHER : C_DONE
+    const tint = it.isOther ? ` style="fill:${C_OTHER}"` : ''
     const fill = Math.max(it.pct ? 3 : 0, Math.round((BAR * it.pct) / 100))
-    return `${T(W, 's', x0 + it.x, 21, 11.5, 500, it.short, 'start')}<rect class="k" x="${mx(W, x0 + it.barX, BAR)}" y="14" width="${BAR}" height="6" rx="3"/>${fill ? `<rect x="${mx(W, x0 + it.barX, fill)}" y="14" width="${fill}" height="6" rx="3" fill="${color}"/>` : ''}${T(W, 't', x0 + it.pctX, 21, 11.5, 600, it.pctText, 'start', ' font-variant-numeric="tabular-nums"')}${it.capW ? `<g><title>${xml(tr().capHint)}</title><rect x="${mx(W, x0 + it.capX, it.capW)}" y="10.5" width="${it.capW}" height="14" rx="7" fill="${color}"/><text x="${mx(W, x0 + it.capX + it.capW / 2)}" y="20.6" text-anchor="middle" font-family="${FONT}" font-size="9.5" font-weight="700" style="fill:${inkOn(color)}">${xml(tr().capWord)}</text></g>` : ''}${it.reset ? T(W, 'm', x0 + it.resetX, 21, 11, 400, it.reset, 'start', ' font-variant-numeric="tabular-nums"') : ''}`
+    return `${T(W, 's', x0 + it.x, 21, 11.5, 500, it.short, 'start', tint)}${it.left ? T(W, 'm', x0 + it.x + it.nameW + 5, 21, 11, 500, it.left, 'start', ` font-variant-numeric="tabular-nums"${tint}`) : ''}<rect class="k" x="${mx(W, x0 + it.barX, BAR)}" y="14" width="${BAR}" height="6" rx="3"/>${fill ? `<rect x="${mx(W, x0 + it.barX, fill)}" y="14" width="${fill}" height="6" rx="3" fill="${color}"/>` : ''}${T(W, 't', x0 + it.pctX, 21, 11.5, 600, it.pctText, 'start', ' font-variant-numeric="tabular-nums"')}${it.capW ? `<g><title>${xml(tr().capHint)}</title><rect x="${mx(W, x0 + it.capX, it.capW)}" y="10.5" width="${it.capW}" height="14" rx="7" fill="${color}"/><text x="${mx(W, x0 + it.capX + it.capW / 2)}" y="20.6" text-anchor="middle" font-family="${FONT}" font-size="9.5" font-weight="700" style="fill:${inkOn(color)}">${xml(tr().capWord)}</text></g>` : ''}${it.reset ? T(W, 'm', x0 + it.resetX, 21, 11, 400, it.reset, 'start', ' font-variant-numeric="tabular-nums"') : ''}`
   })
   return { source: out.join(''), width: Math.ceil(x) }
 }

@@ -132,8 +132,11 @@ test('limitTile: without a clock or a reset time there is no countdown', () => {
   expect(limitTile([{ kind: 'five_hour', percentUsed: 3, resetsAt: iso(NOW - 1000) }], NOW)?.reset).toBeUndefined()
 })
 
-test('status: the reset countdown sits beside the limit', () => {
+test('status: the window is named by the time left to its reset', () => {
   const lim = [{ kind: 'five_hour', percentUsed: 3, resetsAt: iso(NOW + 4 * 3_600_000 + 36 * 60_000) }]
-  expect(statusSvg(640, noAgents, 0, '', 0, lim, NOW).source).toContain('resets in 4h 36m')
+  const src = statusSvg(640, noAgents, 0, '', 0, lim, NOW).source
+  expect(src).toContain('>4h 36m<')
+  expect(src).not.toContain('>resets in')
+  expect(src).not.toContain('>5h<')
   expect(statusSvg(640, noAgents, 0, '', 0, lim).source).not.toContain('↻')
 })
