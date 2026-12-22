@@ -217,7 +217,7 @@ test('fix 9: the usage meters stay inside a narrow pane', () => {
     expect(src).toContain('96%')
     expect(src).toContain('97%')
     const first = Number(/<text[^>]* x="([\d.]+)"[^>]*>(?:2h 30m|5h)</.exec(src)?.[1])
-    expect(first).toBeGreaterThanOrEqual(6 + 60)
+    expect(first).toBeGreaterThanOrEqual(6)
   }
 })
 

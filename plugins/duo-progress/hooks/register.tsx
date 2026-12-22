@@ -2438,7 +2438,8 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
   if (!items.length) return { source: '', width: 0 }
   // The meters leave the title its minimum room. On a narrow pane they give up the reset time, then the cap pill (the
   // colour still says it), then most of the bar.
-  const room = W - GP * 2 - TITLE_MIN - 12
+  // The meters have a row of their own under the title, so only the pane's margins limit them.
+  const room = W - GP * 2
   const place = (BAR: number, withReset: boolean, withCap: boolean, isCompact = false) => {
     const placed = []
     let x = 0
@@ -2469,7 +2470,7 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
   // Last, the windows go back to their short names: the time left needs the room.
   if (fit.x > room) fit = place(16, false, false, true)
   const { BAR, placed, x } = fit
-  const x0 = W - GP - x
+  const x0 = GP
   const out = placed.map(it => {
     const color = it.raw >= LIMIT_HIGH_PCT ? C_FAIL : it.raw >= LIMIT_WARN_PCT ? C_CHECK : it.isOther ? C_OTHER : C_DONE
     const tint = it.isOther ? ` style="fill:${C_OTHER}"` : ''
@@ -2508,10 +2509,10 @@ export const statusSvg = (
   // Amber from 20 minutes, red from 10: the same marks as session-band.
   const cacheColor = cache === null || cache > 20 ? '' : ` style="fill:${cache > 10 ? C_CHECK : C_FAIL}"`
   const cacheW = cacheText ? textWidth(cacheText, 12) + 12 : 0
-  const rightW = meters.width || textWidth(cost, 12)
+  const rightW = meters.width ? 0 : textWidth(cost, 12)
   const sub = [`${tl.finished}/${total} ${s.doneN}`, tl.running ? `${tl.running} ${runningWord(tl.running)}` : '', tl.failed ? `${tl.failed} ${s.failedN}` : '', tl.limited ? `${tl.limited} ${s.limitWord}` : '', tl.stopped ? `${tl.stopped} ${s.stoppedWord}` : '', list.length ? fmtSpan(t.time) : '', runUse].filter(Boolean).join(' · ')
   // The orchestrator's note takes a line under the title.
-  const d = note ? 16 : 0
+  const d = (note ? 16 : 0) + (meters.width ? 22 : 0)
   const height = 60 + d
   const wd = Math.round((wide * tl.done) / Math.max(1, total))
   const wr = Math.round((wide * tl.running) / Math.max(1, total))
@@ -2522,9 +2523,9 @@ export const statusSvg = (
     source: svg(
       W,
       height,
-      `${lt?.tip ? `<title>${xml(lt.tip)}</title>` : ''}${meters.width ? meters.source : T(W, 's', W - GP, 21, 12, 400, cost, 'end', ' font-variant-numeric="tabular-nums"')}
+      `${lt?.tip ? `<title>${xml(lt.tip)}</title>` : ''}${meters.width ? `<g transform="translate(0 22)">${meters.source}</g>` : T(W, 's', W - GP, 21, 12, 400, cost, 'end', ' font-variant-numeric="tabular-nums"')}
 ${T(W, 't', GP, 22, 16, 700, fitText(title || s.pane, 16, Math.max(TITLE_MIN, wide - rightW - 12)), 'start')}
-${note ? T(W, 'm', GP, 40, 12, 400, fitText(note, 12, wide), 'start') : ''}${T(W, 'm', GP, 42 + d, 12, 400, fitText(sub, 12, wide - cacheW), 'start')}${cacheText ? T(W, 'm', W - GP, 42 + d, 12, 400, cacheText, 'end', ` font-variant-numeric="tabular-nums"${cacheColor}`) : ''}
+${note ? T(W, 'm', GP, 40 + (meters.width ? 22 : 0), 12, 400, fitText(note, 12, wide), 'start') : ''}${T(W, 'm', GP, 42 + d, 12, 400, fitText(sub, 12, wide - cacheW), 'start')}${cacheText ? T(W, 'm', W - GP, 42 + d, 12, 400, cacheText, 'end', ` font-variant-numeric="tabular-nums"${cacheColor}`) : ''}
 <rect class="k" x="${GP}" y="${48 + d}" width="${wide}" height="6" rx="3"/>${seg(0, wd, C_DONE)}${seg(wd, wr, C_RUN)}${seg(wd + wr, wf, C_FAIL)}${seg(wd + wr + wf, wl, C_CHECK)}`,
     ),
     height,
