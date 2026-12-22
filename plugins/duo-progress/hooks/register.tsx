@@ -2388,6 +2388,10 @@ const C_FAIL = '#E5484D'
 const C_CHECK = '#D4A24C'
 // The account's other windows (Codex) are drawn in their own colour until a threshold turns the bar amber or red.
 const C_OTHER = '#9B8AF5'
+// Codex is marked by a small six-looped knot, drawn here as plain strokes (a simple likeness, not the official artwork).
+const ICON_W = 15
+const knot = (left: number, color: string): string =>
+  `<g transform="translate(${left + ICON_W / 2} 17.5)" fill="none" stroke="${color}" stroke-width="1.5"><title>Codex</title>${[0, 60, 120, 180, 240, 300].map(a => `<rect x="-2.7" y="-7.1" width="5.4" height="8.6" rx="2.7" transform="rotate(${a})"/>`).join('')}</g>`
 const GP = 6
 const MAX_FINISHED_ROWS = 60
 
@@ -2443,7 +2447,7 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
       // The name, then the time left in a quieter weight; a hair of margin because digits run wider than measured.
       const short = isCompact ? it.alt : it.short
       const left = isCompact ? '' : it.left
-      const nameW = Math.ceil(textWidth(short, 11.5)) + 1
+      const nameW = it.isOther && short === 'Codex' ? ICON_W : Math.ceil(textWidth(short, 11.5)) + 1
       const leftW = left ? 5 + Math.ceil(textWidth(left, 11)) + 1 : 0
       const labelW = nameW + leftW
       const pctW = textWidth(pctText, 11.5)
@@ -2469,7 +2473,7 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source:
     const color = it.raw >= LIMIT_HIGH_PCT ? C_FAIL : it.raw >= LIMIT_WARN_PCT ? C_CHECK : it.isOther ? C_OTHER : C_DONE
     const tint = it.isOther ? ` style="fill:${C_OTHER}"` : ''
     const fill = Math.max(it.pct ? 3 : 0, Math.round((BAR * it.pct) / 100))
-    return `${T(W, 's', x0 + it.x, 21, 11.5, 500, it.short, 'start', tint)}${it.left ? T(W, 'm', x0 + it.x + it.nameW + 5, 21, 11, 500, it.left, 'start', ` font-variant-numeric="tabular-nums"${tint}`) : ''}<rect class="k" x="${mx(W, x0 + it.barX, BAR)}" y="14" width="${BAR}" height="6" rx="3"/>${fill ? `<rect x="${mx(W, x0 + it.barX, fill)}" y="14" width="${fill}" height="6" rx="3" fill="${color}"/>` : ''}${T(W, 't', x0 + it.pctX, 21, 11.5, 600, it.pctText, 'start', ' font-variant-numeric="tabular-nums"')}${it.capW ? `<g><title>${xml(tr().capHint)}</title><rect x="${mx(W, x0 + it.capX, it.capW)}" y="10.5" width="${it.capW}" height="14" rx="7" fill="${color}"/><text x="${mx(W, x0 + it.capX + it.capW / 2)}" y="20.6" text-anchor="middle" font-family="${FONT}" font-size="9.5" font-weight="700" style="fill:${inkOn(color)}">${xml(tr().capWord)}</text></g>` : ''}${it.reset ? T(W, 'm', x0 + it.resetX, 21, 11, 400, it.reset, 'start', ' font-variant-numeric="tabular-nums"') : ''}`
+    return `${it.isOther && it.short === 'Codex' ? knot(mx(W, x0 + it.x, ICON_W), C_OTHER) : T(W, 's', x0 + it.x, 21, 11.5, 500, it.short, 'start', tint)}${it.left ? T(W, 'm', x0 + it.x + it.nameW + 5, 21, 11, 500, it.left, 'start', ` font-variant-numeric="tabular-nums"${tint}`) : ''}<rect class="k" x="${mx(W, x0 + it.barX, BAR)}" y="14" width="${BAR}" height="6" rx="3"/>${fill ? `<rect x="${mx(W, x0 + it.barX, fill)}" y="14" width="${fill}" height="6" rx="3" fill="${color}"/>` : ''}${T(W, 't', x0 + it.pctX, 21, 11.5, 600, it.pctText, 'start', ' font-variant-numeric="tabular-nums"')}${it.capW ? `<g><title>${xml(tr().capHint)}</title><rect x="${mx(W, x0 + it.capX, it.capW)}" y="10.5" width="${it.capW}" height="14" rx="7" fill="${color}"/><text x="${mx(W, x0 + it.capX + it.capW / 2)}" y="20.6" text-anchor="middle" font-family="${FONT}" font-size="9.5" font-weight="700" style="fill:${inkOn(color)}">${xml(tr().capWord)}</text></g>` : ''}${it.reset ? T(W, 'm', x0 + it.resetX, 21, 11, 400, it.reset, 'start', ' font-variant-numeric="tabular-nums"') : ''}`
   })
   return { source: out.join(''), width: Math.ceil(x) }
 }
