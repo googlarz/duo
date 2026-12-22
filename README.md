@@ -132,6 +132,8 @@ Only if you ran `/duo:setup` (it is what creates the backup), put your status li
 
 **Does it change my files?** The builder agents edit your project, as in any Claude Code run. The planner (the advisor), reviewer and verifier have no Edit or Write tools (they keep a shell for running checks and are told not to change files).
 
+**Is Gemini supported?** Sessions of the Gemini CLI get cards in the panel. There is no Gemini usage meter for now: as checked with Gemini CLI 0.74.0, it keeps no usage limit or reset time in its local files, which is where the panel reads Codex's from. Showing one would mean asking Google with your sign-in, which the panel does not do, or guessing, and a guessed meter is worse than none.
+
 **Something looks off.** Please [open an issue](https://github.com/googlarz/duo/issues) with what you saw.
 
 ## The crabs
