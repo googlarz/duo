@@ -2414,11 +2414,14 @@ const TITLE_MIN = 60
 // Your usage as two small meters, each named: "5h ▮▮▯▯ 45% ↻ 27m    7d ▮▯▯▯ 40%". The bar fills with the share used
 // and turns amber from 80% and red from 95%, where duo's guard acts; the reset time belongs to the 5-hour window. Empty off a subscription.
 const limitMeters = (W: number, lim: readonly Limit[], nowMs: number): { source: string; width: number } => {
-  const items = [...WINDOWS, ...lim.flatMap(l => (l.label ? [[l.kind, l.label] as const] : []))].flatMap(([kind, short]) => {
+  const items = [...WINDOWS, ...lim.flatMap(l => (l.label ? [[l.kind, l.label] as const] : []))].flatMap(([kind, label]) => {
     const l = lim.find(x => x.kind === kind)
     if (!l || !Number.isFinite(l.percentUsed) || hasReset(l, nowMs)) return []
     const at = l.resetsAt ? Date.parse(l.resetsAt) : Number.NaN
-    const reset = (kind === 'five_hour' || l.label) && nowMs && Number.isFinite(at) && at > nowMs ? `${tr().resetsIn} ${timeLeft(at - nowMs)}` : ''
+    const hasLeft = nowMs && Number.isFinite(at) && at > nowMs
+    // The account's own windows name the time left ("Codex 4d 22h") in place of the window's length.
+    const short = l.label && hasLeft ? `${label.split(' ')[0]} ${timeLeft(at - nowMs)}` : label
+    const reset = kind === 'five_hour' && hasLeft ? `${tr().resetsIn} ${timeLeft(at - nowMs)}` : ''
     // `raw` is what the thresholds read: 79.6% rounds to 80 but is not at the cap yet.
     return [{ short, pct: Math.max(0, Math.min(100, Math.round(l.percentUsed))), raw: l.percentUsed, reset, isOther: !!l.label }]
   })
@@ -2624,7 +2627,9 @@ async function refreshCodex($: EngineInterface): Promise<void> {
 }
 
 async function togglePane($: EngineInterface): Promise<boolean> {
-  const isOpen = (await $.ui.panes()).some(p => p.id === PANE)
+  // A pane the engine still lists but nobody sees (behind another tab, or waiting undrawn) counts as closed:
+  // closing it again would leave the bar's button with nothing to do.
+  const isOpen = (await $.ui.panes()).some(p => p.id === PANE && p.isShown && p.isPlaced)
   if (isOpen) {
     await $.ui.close({ id: PANE })
     return false

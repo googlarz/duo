@@ -86,9 +86,10 @@ test('codex: the account\'s usage windows are drawn beside ours, without duo\'s 
   expect(found).toEqual([{ kind: 'codex_primary', label: 'Codex 7d', percentUsed: 90, resetsAt: new Date(1797940016000).toISOString() }])
   expect(codexLimits('nothing')).toEqual([])
   const src = statusSvg(800, [], 0, 'T', 0, [{ kind: 'seven_day', percentUsed: 33 }, ...found], Date.parse('2026-12-16T10:00:00Z')).source
-  for (const part of ['>7d<', '>Codex 7d<', '>90%<']) expect(src).toContain(part)
-  // the time left to the reset is drawn for Codex's window as for our 5h one, in days when it is far
-  expect(src).toContain('6d 1h')
+  for (const part of ['>7d<', '>90%<']) expect(src).toContain(part)
+  // Codex's window is named by the time left to its reset, in days when it is far, not by its length
+  expect(src).toContain('>Codex 6d 1h<')
+  expect(src).not.toContain('>Codex 7d<')
   expect(src).not.toContain('rx="7"')
 })
 
