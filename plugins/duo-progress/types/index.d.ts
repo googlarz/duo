@@ -134,6 +134,7 @@ declare module 'claude-code' {
       codexUsage: Limit[]
       gemini: AgentRun[]
       opencode: AgentRun[]
+      installed: string[]
       panelStart: number
       panel: Panel
       now: number

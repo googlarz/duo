@@ -22,6 +22,12 @@ const gemini = atom({ plugin: 'duo-progress', key: 'gemini' } as const, [] as Ag
 const panelStart = atom({ plugin: 'duo-progress', key: 'panelStart' } as const, 0)
 // Jobs and sessions of other agents, drawn as cards of their own.
 const opencode = atom({ plugin: 'duo-progress', key: 'opencode' } as const, [] as AgentRun[])
+// The other CLIs found on this machine: their marks stay in the header while idle.
+const installed = atom({ plugin: 'duo-progress', key: 'installed' } as const, [] as string[])
+// Writes only the first time: the ticker calls this every round, and a write redraws.
+const found = async ($: EngineInterface, name: string) => {
+  if (!(await read($, installed)).includes(name)) await update($, installed, v => [...v, name])
+}
 const isOther = (a: AgentRun): boolean => a.type === CODEX_TYPE || a.type === GEMINI_TYPE || a.type === OPENCODE_TYPE
 const otherRows = async ($: EngineInterface): Promise<AgentRun[]> => [...(await read($, codex)), ...(await read($, gemini)), ...(await read($, opencode))]
 // The subscription windows the host reports (`$.session.usage()`, `session.measure`).
@@ -2434,7 +2440,7 @@ const TITLE_MIN = 60
 
 // Your usage as two small meters, each named: "5h ▮▮▯▯ 45% ↻ 27m    7d ▮▯▯▯ 40%". The bar fills with the share used
 // and turns amber from 80% and red from 95%, where duo's guard acts; the reset time belongs to the 5-hour window. Empty off a subscription.
-const limitMeters = (W: number, lim: readonly Limit[], nowMs: number, list: readonly AgentRun[] = []): { source: string; width: number; hasUsage: boolean } => {
+const limitMeters = (W: number, lim: readonly Limit[], nowMs: number, list: readonly AgentRun[] = [], have: readonly string[] = []): { source: string; width: number; hasUsage: boolean } => {
   // How many agents of each provider are working right now, shown beside its mark.
   const running = { claude: 0, openai: 0, gemini: 0, opencode: 0 }
   for (const a of list) if (a.status === 'running') running[a.type === CODEX_TYPE ? 'openai' : a.type === GEMINI_TYPE ? 'gemini' : a.type === OPENCODE_TYPE ? 'opencode' : 'claude']++
@@ -2452,9 +2458,9 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number, list: read
     // `raw` is what the thresholds read: 79.6% rounds to 80 but is not at the cap yet.
     return [{ short, left, alt: l.label ? label.split(' ')[0] : label, pct: Math.max(0, Math.min(100, Math.round(l.percentUsed))), raw: l.percentUsed, reset, isOther: !!l.label }]
   }).map((it, i, all) => ({ ...it, mark: it.isOther ? 'openai' : all.findIndex(x => !x.isOther) === i ? 'claude' : '' }))
-  // A provider with agents at work and no meter of its own (Gemini has none) still gets its mark and count.
+  // A provider with no meter of its own (Gemini has none) still gets its mark: while agents work, or when installed.
   const bare = (['claude', 'openai', 'gemini', 'opencode'] as const)
-    .filter(p => running[p] && !meters.some(m => m.mark === p))
+    .filter(p => (running[p] || have.includes(p)) && !meters.some(m => m.mark === p))
     .map(p => ({ short: '', left: '', alt: '', pct: 0, raw: 0, reset: '', isOther: p !== 'claude', mark: p, isBare: true }))
   const items = [...meters.map(m => ({ ...m, isBare: false })), ...bare]
   if (!items.length) return { source: '', width: 0, hasUsage: false }
@@ -2531,13 +2537,14 @@ export const statusSvg = (
   note = '',
   cache: number | null = null,
   counted: AgentRun[] = list,
+  have: readonly string[] = [],
 ): { source: string; height: number } => {
   const s = tr()
   const tl = tally(counted)
   const t = totals(list, at)
   const wide = W - GP * 2
   const lt = limitTile(lim, nowMs)
-  const meters = limitMeters(W, lim, nowMs, list)
+  const meters = limitMeters(W, lim, nowMs, list, have)
   const cost = `≈${fmtCost(t.cost)}`
   const cacheText = cache === null ? '' : `cache ${cache}m`
   // Amber from 20 minutes, red from 10: the same marks as session-band.
@@ -2630,6 +2637,7 @@ async function refreshGemini($: EngineInterface): Promise<void> {
     const at = await $.clock.now()
     const start = await update($, panelStart, v => v || at).then(() => read($, panelStart))
     const root = `${home}/.gemini/tmp`
+    if ((await $.fs.list(`${home}/.gemini`)).length) await found($, 'gemini')
     const rows: AgentRun[] = []
     for (const d of await $.fs.list(root)) {
       if (d.kind !== 'dir') continue
@@ -2658,6 +2666,7 @@ async function refreshOpencode($: EngineInterface): Promise<void> {
     const start = await update($, panelStart, v => v || at).then(() => read($, panelStart))
     const dir = `${home}/.local/share/opencode`
     if (!(await $.fs.list(dir)).some(f => f.name === 'opencode.db')) return
+    await found($, 'opencode')
     const out = (await $.process.run(['sqlite3', '-readonly', '-json', `${dir}/opencode.db`, opencodeQuery(start)])).stdout
     const rows = opencodeRuns(out, at, start)
     if (JSON.stringify(rows) !== JSON.stringify(await read($, opencode))) await update($, opencode, () => rows)
@@ -3640,7 +3649,7 @@ export const register: Register = (on, options) => {
       // In Hebrew the column hugs the right edge: buttons right-aligned.
       const align = isRtl() ? 'flex-end' : undefined
       // The plan and the work as one picture: a card per task with arrows from what it waits for.
-      const top = statusSvg(W, list, at, title, allRows.length, [...lim, ...(await read($, codexUsage))], nowMs, runUse, f?.note ?? '', cache, taskRows.flatMap(r => (r.a ? [r.a] : [])))
+      const top = statusSvg(W, list, at, title, allRows.length, [...lim, ...(await read($, codexUsage))], nowMs, runUse, f?.note ?? '', cache, taskRows.flatMap(r => (r.a ? [r.a] : [])), await read($, installed))
       const plan = taskRows.length && !isStaged ? planSvg(W, taskRows, at) : null
       const drawings = isStaged ? stageDrawings(W, stages, taskRows, at) : []
       // The Details buttons and the open blocks are under the picture: the grid grows with them.

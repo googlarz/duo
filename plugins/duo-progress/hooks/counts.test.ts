@@ -17,3 +17,10 @@ test('status: each provider mark counts its agents at work', () => {
   expect(none.source).toContain('≈')
   expect(statusSvg(520, [mk('c', 'x', 'done')], 30_000, 'Big job', 1, [], NOW).source).not.toContain('<title>Claude</title>')
 })
+
+test('status: an installed CLI keeps its mark, without a number while idle', () => {
+  const s = statusSvg(520, [], 0, 'Big job', 0, [], 0, '', '', null, [], ['gemini', 'opencode']).source
+  expect(s).toContain('<title>Gemini</title>')
+  expect(s).toContain('<title>OpenCode</title>')
+  expect(s).not.toMatch(/font-weight="700"[^>]*>[0-9]+</)
+})
