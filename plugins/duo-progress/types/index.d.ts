@@ -34,10 +34,12 @@ export type Flow = {
 
 export type AgentStatus = 'running' | 'done' | 'failed'
 
+export type CliTool = 'gemini' | 'opencode' | 'vibe' | 'copilot' | 'qwen' | 'lumo' | 'lmstudio'
+
 /** What only a Codex job has, for its Details. */
 export type CodexInfo = {
-  /** Set for a Gemini session; unset for Codex. */
-  tool?: 'gemini' | 'opencode'
+  /** Set for another CLI's session; unset for Codex. */
+  tool?: CliTool
   /** The tokens are those of the last request, not a sum. */
   isLast?: boolean
   review: boolean
@@ -134,6 +136,7 @@ declare module 'claude-code' {
       codexUsage: Limit[]
       gemini: AgentRun[]
       opencode: AgentRun[]
+      clis: AgentRun[]
       installed: string[]
       panelStart: number
       panel: Panel

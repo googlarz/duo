@@ -6,6 +6,9 @@ import { CODEX_TYPE, codexJobs, codexLimits, codexLog, codexRun, codexThread, is
 import type { CodexJob, CodexThread } from './codex'
 import { GEMINI_LIVE_MS, GEMINI_TYPE, geminiRun } from './gemini'
 import { OPENCODE_TYPE, opencodeQuery, opencodeRuns } from './opencode'
+import { LOGOS } from './logos'
+import { vibeRun } from './vibe'
+import { copilotRun, lmsRuns, lumoRun, qwenRun } from './others'
 
 const flow = atom({ plugin: 'duo-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'duo-progress', key: 'agents' } as const, [])
@@ -28,8 +31,9 @@ const installed = atom({ plugin: 'duo-progress', key: 'installed' } as const, []
 const found = async ($: EngineInterface, name: string) => {
   if (!(await read($, installed)).includes(name)) await update($, installed, v => [...v, name])
 }
-const isOther = (a: AgentRun): boolean => a.type === CODEX_TYPE || a.type === GEMINI_TYPE || a.type === OPENCODE_TYPE
-const otherRows = async ($: EngineInterface): Promise<AgentRun[]> => [...(await read($, codex)), ...(await read($, gemini)), ...(await read($, opencode))]
+const clis = atom({ plugin: 'duo-progress', key: 'clis' } as const, [] as AgentRun[])
+const isOther = (a: AgentRun): boolean => providerOf(a.type) !== 'claude'
+const otherRows = async ($: EngineInterface): Promise<AgentRun[]> => [...(await read($, codex)), ...(await read($, gemini)), ...(await read($, opencode)), ...(await read($, clis))]
 // The subscription windows the host reports (`$.session.usage()`, `session.measure`).
 // `label`: a window of another account (Codex), drawn beside ours under this name.
 type Limit = { kind: string; percentUsed: number; resetsAt?: string; label?: string }
@@ -1645,6 +1649,23 @@ COSTUMES.opencode = f => {
   f(14, 14, 4, 2, '#8E8E8A', 'star')
   f(10, 24, 3, 3, '#6B6B68', 'la'); f(19, 24, 3, 3, '#6B6B68', 'lb')
 }
+// The smaller CLIs: one figure each, in the provider's colour, with its own head.
+const cliFigure = (body: string, top: (f: Parameters<NonNullable<(typeof COSTUMES)[string]>>[0]) => void) => (f: Parameters<NonNullable<(typeof COSTUMES)[string]>>[0]) => {
+  f(8, 8, 16, 14, body)
+  f(11, 12, 3, 3, '#FFFFFF'); f(18, 12, 3, 3, '#FFFFFF'); f(12, 13, 2, 2, INK); f(19, 13, 2, 2, INK)
+  f(10, 22, 3, 4, body, 'la'); f(19, 22, 3, 4, body, 'lb')
+  top(f)
+}
+// Vibe: Mistral's flame stripes on its head.
+COSTUMES.vibe = cliFigure('#FA520F', f => { f(8, 2, 3, 6, '#FFD800', 'c1'); f(12, 4, 3, 4, '#FFAF00', 'c2'); f(17, 4, 3, 4, '#FF8205', 'c3'); f(21, 2, 3, 6, '#E10500', 'c1') })
+// Copilot: flying goggles.
+COSTUMES.copilot = cliFigure('#6E7681', f => { f(9, 5, 6, 4, '#8250DF'); f(17, 5, 6, 4, '#8250DF'); f(15, 6, 2, 2, '#8250DF', 'star') })
+// Qwen: a crown of three points.
+COSTUMES.qwen = cliFigure('#615CED', f => { f(9, 4, 2, 4, '#B7B4F7', 'c1'); f(15, 2, 2, 6, '#B7B4F7', 'c2'); f(21, 4, 2, 4, '#B7B4F7', 'c3') })
+// Lumo: cat ears.
+COSTUMES.lumo = cliFigure('#6D4AFF', f => { f(8, 4, 4, 4, '#6D4AFF'); f(20, 4, 4, 4, '#6D4AFF'); f(9, 5, 2, 2, '#C9BCFF', 'star'); f(21, 5, 2, 2, '#C9BCFF', 'star') })
+// LM Studio: level bars.
+COSTUMES.lmstudio = cliFigure('#8E8E8A', f => { f(10, 3, 3, 5, '#4338CA', 'c1'); f(15, 1, 3, 7, '#4338CA', 'c2'); f(20, 4, 3, 4, '#4338CA', 'c3') })
 // Review: a magnifying glass sweeps across.
 COSTUMES['gemini-review'] = f => {
   geminiBody(f, 'twins')
@@ -1955,7 +1976,7 @@ export const detailLines = (a: AgentRun, at: number): string[] => {
     const c = a.codex
     const seen = a.status === 'running' && a.lastAt !== undefined ? ` · ${s.lastSeen} ${fmtTime(at - a.lastAt)}` : ''
     return [
-      `${s.model}: ${cardModel(a)} · ${c?.tool === 'gemini' ? 'Gemini' : c?.tool === 'opencode' ? 'OpenCode' : c?.review ? 'Codex review' : 'Codex'}${c?.isWrite === undefined ? '' : ` · ${c.isWrite ? s.canWrite : s.readOnly}`}`,
+      `${s.model}: ${cardModel(a)} · ${c?.tool ? PROVIDERS[c.tool][0] : c?.review ? 'Codex review' : 'Codex'}${c?.isWrite === undefined ? '' : ` · ${c.isWrite ? s.canWrite : s.readOnly}`}`,
       `${s.task}: ${c?.brief ?? a.description}`,
       `${s.status}: ${state}${a.action ? ` · ${a.action}` : ''} · ${fmtTime(elapsed(a, at))}${seen}`,
       ...(c?.tokens === undefined ? [] : [`${c.isLast ? s.lastRequest : `${s.tokensWord.charAt(0).toUpperCase()}${s.tokensWord.slice(1)}`}: ${fmtTokens(c.tokens)}${c.cachedTokens === undefined || !c.tokens ? '' : ` (${Math.round((100 * c.cachedTokens) / c.tokens)}% ${s.cachedWord})`}${c.outputTokens === undefined ? '' : ` · ${s.outputWord} ${fmtTokens(c.outputTokens)}`}${c.ctxPct === undefined || !c.ctxMax ? '' : ` · ${s.ctx} ${c.ctxPct}% / ${fmtTokens(c.ctxMax)}`}`]),
@@ -2328,7 +2349,7 @@ export const planSvg = (W: number, all: readonly TaskRow[], at: number, o: PlanO
     if (pulseOn) seen.add('pulse')
     cards.push(`<g${dim}>${clashTitle}<rect class="tile" x="${mx(W, to.x, cw)}" y="${to.y}" width="${cw}" height="${ch}" rx="8"/>
 <rect x="${mx(W, to.x, cw)}" y="${to.y}" width="${cw}" height="${ch}" rx="8" fill="none" stroke="${edge}" stroke-width="${status === 'planned' ? 1 : 1.6}"${status === 'planned' ? ' stroke-dasharray="4 3"' : ''}/>
-${rowCrab(W, to.x + 6, to.y + Math.round((ch - 31) / 2) - 2, a && isOther(a) ? (a.type === OPENCODE_TYPE ? 'opencode' : a.type === GEMINI_TYPE ? codexCostume(r.title, 'Codex').replace('codex', 'gemini') : codexCostume(r.title, a.codex?.review ? 'Codex review' : 'Codex')) : rich ? cardCostume(r.title, a ? a.type : r.tier, a ? costumeOf(a.type) : tier) : 'other', !a, status === 'running').replaceAll('#D97757', CRAB_TINTS[(i + (o.tintFrom ?? 0)) % CRAB_TINTS.length])}
+${rowCrab(W, to.x + 6, to.y + Math.round((ch - 31) / 2) - 2, a && isOther(a) ? (a.codex?.tool && a.codex.tool !== 'gemini' ? a.codex.tool : a.type === GEMINI_TYPE ? codexCostume(r.title, 'Codex').replace('codex', 'gemini') : codexCostume(r.title, a.codex?.review ? 'Codex review' : 'Codex')) : rich ? cardCostume(r.title, a ? a.type : r.tier, a ? costumeOf(a.type) : tier) : 'other', !a, status === 'running').replaceAll('#D97757', CRAB_TINTS[(i + (o.tintFrom ?? 0)) % CRAB_TINTS.length])}
 ${titleLines(cardLabel(r), 12, Math.max(30, cw - 64)).slice(0, 2).map((line, k) => T(W, 't', to.x + 44, to.y + 20 + k * 13, 12, 600, line, 'start')).join('')}
 ${subText}${model}${why}${spark}${loopMark}${bar}
 ${statusMark(mx(W, to.x + cw - 12), to.y + 12, status === 'stalled' ? 'planned' : status, edge)}${clashDot}</g>`)
@@ -2401,9 +2422,9 @@ const C_RUN = '#4F8CF5'
 const C_FAIL = '#E5484D'
 // A checker's FAIL: a finding, not a broken agent.
 const C_CHECK = '#D4A24C'
-// The account's other windows (Codex) are drawn in their own colour until a threshold turns the bar amber or red.
+// Every usage bar is green until a threshold turns it amber or red. C_OTHER colours Codex's cards.
 const C_OTHER = '#9B8AF5'
-// Each provider's meters carry its mark in its own colour: the OpenAI and Claude marks (paths from the Simple Icons set, 24×24).
+// Each provider carries its official mark in its official colour (paths from the Simple Icons set, 24×24).
 const ICON_W = 15
 const OPENAI_PATH = 'M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z'
 const CLAUDE_PATH = 'm4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z'
@@ -2411,8 +2432,25 @@ const C_CLAUDE = '#D97757'
 // The Gemini and OpenCode marks (Simple Icons).
 const GEMINI_PATH = 'M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81'
 const OPENCODE_PATH = 'M22 24H2V0h20zM17 4.8H7v14.4h10z'
-const mark = (left: number, path: string, color: string, name: string): string =>
-  `<g transform="translate(${left} 10) scale(${ICON_W / 24})" ${color ? `fill="${color}"` : 'class="t"'}><title>${name}</title><path d="${path}"/></g>`
+// '' is a black-and-white mark, drawn in the theme's text colour. Gemini's official mark is a gradient.
+const PROVIDERS = {
+  claude: ['Claude', CLAUDE_PATH, C_CLAUDE],
+  openai: ['Codex', OPENAI_PATH, ''],
+  gemini: ['Gemini', GEMINI_PATH, 'url(#gem)'],
+  opencode: ['OpenCode', OPENCODE_PATH, ''],
+  vibe: ['Mistral Vibe', LOGOS.vibe, '#FA520F'],
+  copilot: ['Copilot', LOGOS.copilot, ''],
+  qwen: ['Qwen', LOGOS.qwen, '#615CED'],
+  ollama: ['Ollama', LOGOS.ollama, ''],
+  lmstudio: ['LM Studio', LOGOS.lmstudio, ''],
+  lumo: ['Lumo', LOGOS.lumo, '#6D4AFF'],
+} as const
+type Provider = keyof typeof PROVIDERS
+const GEM_DEFS = '<defs><linearGradient id="gem" gradientUnits="userSpaceOnUse" x1="0" y1="24" x2="24" y2="0"><stop offset="0" stop-color="#4285F4"/><stop offset=".55" stop-color="#9B72CB"/><stop offset="1" stop-color="#D96570"/></linearGradient></defs>'
+const mark = (left: number, provider: Provider): string => {
+  const [name, path, color] = PROVIDERS[provider]
+  return `<g transform="translate(${left} 10) scale(${ICON_W / 24})" ${color ? `fill="${color}"` : 'class="t"'}><title>${name}</title>${provider === 'gemini' ? GEM_DEFS : ''}<path d="${path}"/></g>`
+}
 const GP = 6
 const MAX_FINISHED_ROWS = 60
 
@@ -2440,10 +2478,15 @@ const TITLE_MIN = 60
 
 // Your usage as two small meters, each named: "5h ▮▮▯▯ 45% ↻ 27m    7d ▮▯▯▯ 40%". The bar fills with the share used
 // and turns amber from 80% and red from 95%, where duo's guard acts; the reset time belongs to the 5-hour window. Empty off a subscription.
+const providerOf = (type: string): Provider => {
+  if (type === CODEX_TYPE) return 'openai'
+  const cli = type.endsWith(':session') ? type.slice(0, -8) : ''
+  return Object.hasOwn(PROVIDERS, cli) ? (cli as Provider) : 'claude'
+}
 const limitMeters = (W: number, lim: readonly Limit[], nowMs: number, list: readonly AgentRun[] = [], have: readonly string[] = []): { source: string; width: number; hasUsage: boolean } => {
   // How many agents of each provider are working right now, shown beside its mark.
-  const running = { claude: 0, openai: 0, gemini: 0, opencode: 0 }
-  for (const a of list) if (a.status === 'running') running[a.type === CODEX_TYPE ? 'openai' : a.type === GEMINI_TYPE ? 'gemini' : a.type === OPENCODE_TYPE ? 'opencode' : 'claude']++
+  const running = Object.fromEntries(Object.keys(PROVIDERS).map(p => [p, 0])) as Record<Provider, number>
+  for (const a of list) if (a.status === 'running') running[providerOf(a.type)]++
   const meters = [...WINDOWS, ...lim.flatMap(l => (l.label ? [[l.kind, l.label] as const] : []))].flatMap(([kind, label]) => {
     const l = lim.find(x => x.kind === kind)
     if (!l || !Number.isFinite(l.percentUsed) || hasReset(l, nowMs)) return []
@@ -2459,7 +2502,7 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number, list: read
     return [{ short, left, alt: l.label ? label.split(' ')[0] : label, pct: Math.max(0, Math.min(100, Math.round(l.percentUsed))), raw: l.percentUsed, reset, isOther: !!l.label }]
   }).map((it, i, all) => ({ ...it, mark: it.isOther ? 'openai' : all.findIndex(x => !x.isOther) === i ? 'claude' : '' }))
   // A provider with no meter of its own (Gemini has none) still gets its mark: while agents work, or when installed.
-  const bare = (['claude', 'openai', 'gemini', 'opencode'] as const)
+  const bare = (Object.keys(PROVIDERS) as Provider[])
     .filter(p => (running[p] || have.includes(p)) && !meters.some(m => m.mark === p))
     .map(p => ({ short: '', left: '', alt: '', pct: 0, raw: 0, reset: '', isOther: p !== 'claude', mark: p, isBare: true }))
   const items = [...meters.map(m => ({ ...m, isBare: false })), ...bare]
@@ -2472,7 +2515,7 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number, list: read
     const placed = []
     let x = 0
     for (const [k, it] of items.entries()) {
-      if (k) x += 16
+      if (k) x += it.isBare ? 9 : 16
       const count = it.mark ? running[it.mark as keyof typeof running] : 0
       const countW = count ? Math.ceil(textWidth(`${count}`, 11.5)) + 5 : 0
       if (it.isBare) {
@@ -2500,18 +2543,29 @@ const limitMeters = (W: number, lim: readonly Limit[], nowMs: number, list: read
     }
     return { BAR, placed, x }
   }
+  const tryFit = () => {
   let fit = place(34, true, true)
   if (fit.x > room) fit = place(34, false, true)
   if (fit.x > room) fit = place(34, false, false)
   if (fit.x > room) fit = place(16, false, false)
   // Last, the windows go back to their short names: the time left needs the room.
   if (fit.x > room) fit = place(16, false, false, true)
+  return fit
+  }
+  // With no room left, idle marks give way, the last one first; a mark with a number stays.
+  let fit = tryFit()
+  while (fit.x > room) {
+    const i = items.map(it => it.isBare && !running[it.mark as Provider]).lastIndexOf(true)
+    if (i < 0) break
+    items.splice(i, 1)
+    fit = tryFit()
+  }
   const { BAR, placed, x } = fit
   const x0 = GP
   const out = placed.map(it => {
-    const color = it.raw >= LIMIT_HIGH_PCT ? C_FAIL : it.raw >= LIMIT_WARN_PCT ? C_CHECK : it.isOther ? C_OTHER : C_DONE
+    const color = it.raw >= LIMIT_HIGH_PCT ? C_FAIL : it.raw >= LIMIT_WARN_PCT ? C_CHECK : C_DONE
     const fill = Math.max(it.pct ? 3 : 0, Math.round((BAR * it.pct) / 100))
-    const logo = it.mark === 'openai' ? mark(mx(W, x0 + it.x, ICON_W), OPENAI_PATH, C_OTHER, 'Codex') : it.mark === 'claude' ? mark(mx(W, x0 + it.x, ICON_W), CLAUDE_PATH, C_CLAUDE, 'Claude') : it.mark === 'gemini' ? mark(mx(W, x0 + it.x, ICON_W), GEMINI_PATH, GEMINI_BLUE, 'Gemini') : it.mark === 'opencode' ? mark(mx(W, x0 + it.x, ICON_W), OPENCODE_PATH, '', 'OpenCode') : ''
+    const logo = it.mark ? mark(mx(W, x0 + it.x, ICON_W), it.mark as Provider) : ''
     const icon = `${logo}${it.count ? T(W, 't', x0 + it.x + ICON_W + 4, 21, 11.5, 700, `${it.count}`, 'start', ' font-variant-numeric="tabular-nums"') : ''}`
     if (it.isBare) return icon
     const name = it.mark === 'openai' ? '' : T(W, 's', x0 + it.x + it.pre, 21, 11.5, 500, it.short, 'start')
@@ -2670,6 +2724,64 @@ async function refreshOpencode($: EngineInterface): Promise<void> {
     const out = (await $.process.run(['sqlite3', '-readonly', '-json', `${dir}/opencode.db`, opencodeQuery(start)])).stdout
     const rows = opencodeRuns(out, at, start)
     if (JSON.stringify(rows) !== JSON.stringify(await read($, opencode))) await update($, opencode, () => rows)
+  } catch {}
+}
+
+// The smaller CLIs: a mark for each one installed, and cards for those that leave sessions on disk.
+const BINS: Record<string, string> = { vibe: 'vibe', copilot: 'copilot', qwen: 'qwen', ollama: 'ollama', lumo: 'lumo', lms: 'lmstudio' }
+async function findClis($: EngineInterface, home: string): Promise<void> {
+  for (const dir of ['/opt/homebrew/bin', '/usr/local/bin', `${home}/.local/bin`, `${home}/.lmstudio/bin`, '/Applications']) {
+    for (const f of await $.fs.list(dir).catch(() => [])) {
+      const name = f.name === 'Ollama.app' ? 'ollama' : BINS[f.name]
+      if (name) await found($, name)
+    }
+  }
+}
+
+async function refreshClis($: EngineInterface): Promise<void> {
+  try {
+    const home = await $.env.get('HOME')
+    if (!home) return
+    await findClis($, home)
+    const at = await $.clock.now()
+    const start = await update($, panelStart, v => v || at).then(() => read($, panelStart))
+    const rows: AgentRun[] = []
+    const vibeRoot = `${home}/.vibe/logs/session`
+    for (const d of await $.fs.list(vibeRoot).catch(() => [])) {
+      if (d.kind !== 'dir' || !d.name.startsWith('session_')) continue
+      const dir = `${vibeRoot}/${d.name}`
+      const log = (await $.fs.list(dir).catch(() => [])).find(f => f.name === 'messages.jsonl')
+      if (!log || !(log.mtimeMs >= start)) continue
+      const meta = (await $.process.run(['cat', `${dir}/meta.json`])).stdout
+      const run = vibeRun(meta, (await $.process.run(['tail', '-c', '100000', `${dir}/messages.jsonl`])).stdout, log.mtimeMs, at, start)
+      if (run) rows.push(run)
+    }
+    // Files written since the panel started: the lines that name the session, then the end of the file.
+    const list = (dir: string) => $.fs.list(dir).catch(() => [])
+    const sh = async (argv: string[]) => (await $.process.run(argv)).stdout
+    const add = async (path: string, mtimeMs: number, marks: string[], parse: typeof qwenRun) => {
+      if (!(mtimeMs >= start)) return
+      let head = await sh(['head', '-n', '1', path])
+      for (const m of marks) head += `\n${await sh(['grep', '-m1', m, path])}`
+      const run = parse(head, await sh(['tail', '-c', '200000', path]), { mtimeMs, nowMs: at, since: start })
+      if (run) rows.push(run)
+    }
+    const copilotRoot = `${home}/.copilot/session-state`
+    for (const d of await list(copilotRoot)) {
+      if (d.kind !== 'dir') continue
+      const f = (await list(`${copilotRoot}/${d.name}`)).find(f => f.name === 'events.jsonl')
+      if (f) await add(`${copilotRoot}/${d.name}/events.jsonl`, f.mtimeMs, ['"type":"user.message"'], copilotRun)
+    }
+    for (const [root, sub, marks, parse] of [[`${home}/.qwen/projects`, '/chats', ['"type":"user"'], qwenRun], [`${home}/.lumo/sessions`, '', ['"kind":"user"'], lumoRun]] as const)
+      for (const d of await list(root)) {
+        if (d.kind !== 'dir') continue
+        for (const f of await list(`${root}/${d.name}${sub}`)) if (f.name.endsWith('.jsonl')) await add(`${root}/${d.name}${sub}/${f.name}`, f.mtimeMs, [...marks], parse)
+      }
+    // `lms ps` would start LM Studio's service when none runs, so it is asked only while one does.
+    if ((await read($, installed)).includes('lmstudio') && (await sh(['pgrep', '-f', 'llmster|LM Studio'])).trim())
+      rows.push(...lmsRuns(await sh([`${home}/.lmstudio/bin/lms`, 'ps', '--json']), at, await read($, clis)))
+    rows.sort((a, b) => a.startedAt - b.startedAt)
+    if (JSON.stringify(rows) !== JSON.stringify(await read($, clis))) await update($, clis, () => rows)
   } catch {}
 }
 
@@ -3182,6 +3294,7 @@ export const register: Register = (on, options) => {
           await refreshCodex($)
           await refreshGemini($)
           await refreshOpencode($)
+          await refreshClis($)
           const list = [...(await readRows($)), ...(await otherRows($))]
           const at = await $.clock.now()
           const cache = cacheLeft(await read($, cacheUntil), at)
@@ -3226,6 +3339,7 @@ export const register: Register = (on, options) => {
     await refreshCodex($)
     await refreshGemini($)
     await refreshOpencode($)
+    await refreshClis($)
     // `/agents-info open` opens the panel, or brings it forward from behind another tab, without toggling it.
     if ((e.args ?? '').trim() === 'open') {
       const at = await $.clock.now()
