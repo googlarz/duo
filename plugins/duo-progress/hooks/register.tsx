@@ -180,6 +180,7 @@ const safePanel = (v: unknown): Panel => {
   const o: Bag = isBag(v) ? v : {}
   const p: Bag = { ...o, isDoneCollapsed: o.isDoneCollapsed === true, autoOpenedFor: safeText(o.autoOpenedFor), openIds: listOf(o.openIds, isText) }
   keepIf(p, x => x === 'detail' || x === 'grouped', ['view'])
+  keepIf(p, isNum, ['cleanedAt'])
   if (p.stageOpen !== undefined) p.stageOpen = Object.fromEntries(Object.entries(isBag(p.stageOpen) ? p.stageOpen : {}).filter(([, v]) => typeof v === 'boolean'))
   return p as unknown as Panel
 }
@@ -222,6 +223,7 @@ const STRINGS = {
     time: 'Time',
     running: 'Running',
     finished: 'Finished',
+    cleanDone: 'Clean done',
     planned: 'Planned',
     empty: 'No subagents yet.',
     round: 'round',
@@ -309,6 +311,7 @@ const STRINGS = {
     time: 'Время',
     running: 'Работают',
     finished: 'Завершены',
+    cleanDone: 'Убрать готовые',
     planned: 'Запланированы',
     empty: 'Субагентов пока нет.',
     round: 'раунд',
@@ -396,6 +399,7 @@ const STRINGS = {
     time: 'זמן',
     running: 'פועלים',
     finished: 'הסתיימו',
+    cleanDone: 'נקה שהסתיימו',
     planned: 'מתוכננים',
     empty: 'עדיין אין סוכנים.',
     round: 'סבב',
@@ -3683,9 +3687,12 @@ export const register: Register = (on, options) => {
     const p: Panel = await readPanel($)
     const at = Math.max(safeNum(await read($, now)), ...list.map(a => a.startedAt), 0)
 
-    const running = list.filter(a => a.status === 'running').reverse()
+    // "Clean done" hides what had ended by then; the header's totals and the plan's numbering still count it.
+    const isCleared = (a: AgentRun) => a.status !== 'running' && (a.endedAt ?? a.lastAt ?? a.startedAt) <= (p.cleanedAt ?? -1)
+    const shown = list.filter(a => !isCleared(a))
+    const running = shown.filter(a => a.status === 'running').reverse()
     // Forwarders to Codex get no card of their own; they still count, and their cost stays in the totals.
-    const finished = list.filter(a => a.status !== 'running' && !isForwarded(a, list)).reverse()
+    const finished = shown.filter(a => a.status !== 'running' && !isForwarded(a, list)).reverse()
     const planned = plannedOf(f, list)
     const t = totals(list, at)
     const lim = await freshLimits($)
@@ -3699,7 +3706,8 @@ export const register: Register = (on, options) => {
 
     // The grouped view has its own switch, closed by default: its point is to avoid the long list.
     const isGroupedView = p.view ? p.view === 'grouped' : isGrouped(list.length)
-    const allRows = taskRowsOf(f, list)
+    const planRows = taskRowsOf(f, list)
+    const allRows = planRows.filter(r => !(r.a && isCleared(r.a)))
     // A planned task keeps its card whoever ran it.
     const taskRows = allRows.filter(r => !(r.a && !r.n && isForwarded(r.a, list)))
     // With more than one stage each has a header that opens and closes it; one stage is drawn as it is.
@@ -3726,6 +3734,17 @@ export const register: Register = (on, options) => {
         onPress={() => updatePanel($, prev => (isGroupedView ? { ...prev, isFinishedOpen: !prev.isFinishedOpen } : { ...prev, isDoneCollapsed: !prev.isDoneCollapsed }))}
       />
     )
+    const cleanButton = shown.some(a => a.status !== 'running') ? (
+      <Button
+        key="clean"
+        label={`✕ ${s.cleanDone}`}
+        plain
+        onPress={async () => {
+          const cleanedAt = await $.clock.now()
+          await updatePanel($, prev => ({ ...prev, cleanedAt }))
+        }}
+      />
+    ) : null
     // One open/closed list per agent, in the panel's own state: the terminal rows and the desktop cards share it.
     const toggleOpen = (a: AgentRun) =>
       updatePanel($, prev => {
@@ -3754,7 +3773,7 @@ export const register: Register = (on, options) => {
           ))}
         </Box>
       ) : null
-    const isEmpty = list.length === 0 && planned.length === 0
+    const isEmpty = shown.length === 0 && planned.length === 0
     const summary = `≈${fmtCost(t.cost)}, ${fmtTokens(t.tokens)} ${s.tokensWord}, ${fmtTime(t.time)}`
 
     if (e.surface === 'desktop' && 'Svg' in ui) {
@@ -3763,7 +3782,7 @@ export const register: Register = (on, options) => {
       // In Hebrew the column hugs the right edge: buttons right-aligned.
       const align = isRtl() ? 'flex-end' : undefined
       // The plan and the work as one picture: a card per task with arrows from what it waits for.
-      const top = statusSvg(W, list, at, title, allRows.length, [...lim, ...(await read($, codexUsage))], nowMs, runUse, f?.note ?? '', cache, taskRows.flatMap(r => (r.a ? [r.a] : [])), await read($, installed))
+      const top = statusSvg(W, list, at, title, planRows.length, [...lim, ...(await read($, codexUsage))], nowMs, runUse, f?.note ?? '', cache, taskRows.flatMap(r => (r.a ? [r.a] : [])), await read($, installed))
       const plan = taskRows.length && !isStaged ? planSvg(W, taskRows, at) : null
       const drawings = isStaged ? stageDrawings(W, stages, taskRows, at) : []
       // The Details buttons and the open blocks are under the picture: the grid grows with them.
@@ -3792,6 +3811,7 @@ export const register: Register = (on, options) => {
           ))}
           <Box flexDirection="column" position="absolute" top={0} left={0} right={0} alignItems={align}>
             <Svg source={top.source} alt={`${title || s.pane}: ${summary}`} width={W} height={top.height} />
+            {cleanButton}
             {isEmpty && <Text dimColor>{s.empty}</Text>}
             {plan && <Svg source={plan.source} alt={planAlt(taskRows)} width={W} height={plan.height} />}
             {isStaged ? stages.map(stageBlock) : cardRows.map(cardRow)}
@@ -3872,10 +3892,10 @@ export const register: Register = (on, options) => {
 
     // Grouped terminal view: one text line per label prefix; every line is cut to the columns.
     const groupedTerminal = () => {
-      const tl = tally(list)
-      const mix = modelMix(list)
+      const tl = tally(shown)
+      const mix = modelMix(shown)
       const cut = (text: string) => fitCols(text, cols)
-      const groups = groupAgents(list)
+      const groups = groupAgents(shown)
       const nameW = Math.min(14, Math.max(...groups.map(g => wideLen(g.key === 'other' ? tierWord('other') : g.key))))
       // The group lines of some agents, then the newest of them still running.
       const groupLines = (mine: AgentRun[]) => {
@@ -3911,7 +3931,7 @@ export const register: Register = (on, options) => {
           return (
             <Box key={`stagebox-${g.key}`} flexDirection="column">
               {stageHeader(g, cut)}
-              {g.isOpen && groupLines(g.rows.flatMap(r => r.runs ?? []))}
+              {g.isOpen && groupLines(g.rows.flatMap(r => r.runs ?? []).filter(x => !isCleared(x)))}
               {g.isOpen && waiting > 0 && <Text dimColor>{cut(`◷ ${s.planned} · ${waiting}`)}</Text>}
             </Box>
           )
@@ -3921,7 +3941,7 @@ export const register: Register = (on, options) => {
           <Text wrap="truncate-end">
             {cut(`${tl.running} ${runningWord(tl.running)} · ${tl.done} ${s.doneN}${tl.failed ? ` · ${tl.failed} ${s.failedN}` : ''}${tl.limited ? ` · ${tl.limited} ${s.limitWord}` : ''}${tl.stopped ? ` · ${tl.stopped} ${s.stoppedWord}` : ''} · ${tl.total} ${s.startedSoFar}, ${tl.finished} ${s.nFinished}`)}
           </Text>
-          {needsOf(list, at).slice(0, MAX_NEEDS).map(n => (
+          {needsOf(shown, at).slice(0, MAX_NEEDS).map(n => (
             <Text key={`att-${n.a.id}`} color={n.kind === 'failed' ? '#E5484D' : '#D4A24C'} wrap="truncate-end">
               {cut(`${n.kind === 'failed' ? '✗' : n.kind === 'noreport' ? '⚠' : '⏸'} ${n.a.description || n.a.type} · ${n.kind === 'failed' ? s.failed : n.kind === 'limited' ? s.limitWord : n.kind === 'noreport' ? s.noReport : `${s.stalled} ${fmtTime(at - (n.a.lastAt ?? n.a.startedAt))}`}${n.a.action && n.kind !== 'noreport' ? ` · ${n.a.action}` : ''}`)}
             </Text>
@@ -3929,7 +3949,7 @@ export const register: Register = (on, options) => {
           <Text dimColor wrap="truncate-end">
             {cut(mix.rows.map(r => `${clip(r.name, MODEL_NAME_MAX)} ${r.agents} · ${fmtTokens(r.tokens)}`).join('  ') + (mix.isMixed && mix.top ? `  ${mix.top.pct}% ${s.shareOn} ${clip(mix.top.name.split(' ')[0] ?? '', 14)}` : ''))}
           </Text>
-          {isStaged ? stageLines() : groupLines(list)}
+          {isStaged ? stageLines() : groupLines(shown)}
           {finished.length > 0 && toggleDone}
           {!finClosed &&
             finishedRows(finished).map(a => (
@@ -3960,6 +3980,7 @@ export const register: Register = (on, options) => {
           ≈{fmtCost(t.cost)} · {fmtTokens(t.tokens)} {s.tokensWord} · {fmtTime(t.time)}
           {cache === null ? '' : ` · cache ${cache}m`}
         </Text>
+        {cleanButton}
         {isGroupedView ? groupedTerminal() : isStaged ? (
           <Box flexDirection="column" marginTop={1}>{stagedRows()}</Box>
         ) : (

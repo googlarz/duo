@@ -279,3 +279,25 @@ test('terminal: a row and its Details button carry the tier\'s effort before the
   expect(String((await ui.find({ key: 'open-a1' }))?.props.label)).toContain('Details · Sonnet 5.5 · high')
   expect(await ui.find({ type: 'Text', text: /· Sonnet 5\.5 · high/ })).toBeDefined()
 })
+
+test('Clean done hides finished agents, keeps running ones, and later ones show again', async ($, on) => {
+  const st = setup(on)
+  await spawn($, 'a1', 'Old job')
+  await spawn($, 'a2', 'Still going')
+  await $.turn.complete({ agentId: 'a1', reason: 'answer', answer: 'done' } as never)
+  const ui = await mount($)
+  st.t = 2000
+  await ui.press({ key: 'clean' })
+  expect(await ui.find({ key: 'card-a1' })).toBeUndefined()
+  expect(await ui.find({ key: 'card-a2' })).toBeDefined()
+  expect(await ui.find({ key: 'clean' })).toBeUndefined()
+  const term = await mount($, 'terminal')
+  expect(await term.find({ key: 'open-a1' })).toBeUndefined()
+  st.t = 3000
+  await $.turn.complete({ agentId: 'a2', reason: 'answer', answer: 'done' } as never)
+  await ui.unmount()
+  const again = await mount($)
+  expect(await again.find({ key: 'card-a2' })).toBeDefined()
+  expect(await again.find({ key: 'card-a1' })).toBeUndefined()
+  expect(await again.find({ key: 'clean' })).toBeDefined()
+})

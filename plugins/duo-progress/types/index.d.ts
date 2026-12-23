@@ -113,6 +113,8 @@ export type AgentRun = {
 
 export type Panel = {
   isDoneCollapsed: boolean
+  /** When "Clean done" was last pressed: agents that had ended by then are not drawn. */
+  cleanedAt?: number
   /** Grouped view only: the Finished list is open. Absent (closed) in state saved by older versions. */
   isFinishedOpen?: boolean
   /** Which body the panel draws: one row per agent or one per stage. Set when agents start or end, with a margin so it does not flip back and forth. */
