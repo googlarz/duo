@@ -44,6 +44,10 @@ Jobs started from this session through the Codex plugin (`codex@openai-codex`) g
 
 Sessions of the Gemini CLI written to since the panel started get cards too, in blue with a sparkle: the model, the first request, the latest tool calls and note or answer, read from `~/.gemini/tmp/*/chats/*.jsonl`. A session counts as working while its file was written to in the last 90 seconds. The CLI does not say which Claude session ran it, so a Gemini run from any terminal shows. Tokens are those of the last request. Gemini keeps no usage limit on disk, so there is no meter for it.
 
+## OpenCode sessions
+
+Sessions of OpenCode updated since the panel started get cards too, with a square-framed figure: the title, the model and the tokens. They are read with `sqlite3 -readonly` from the `session_v2` table in `~/.local/share/opencode/opencode.db`, and nothing else in that file is queried. A session counts as working while OpenCode marks it busy (for at most ten silent minutes). As with Gemini, a session from any terminal shows, and there is no usage meter: OpenCode works with many providers.
+
 ## Tools it adds
 
 - `mcp__duo-progress__progress`: the orchestrator reports the plan (each task optionally with a `stage` name), phase and accepted tasks. Only the main session can: a call from a subagent is ignored, so a worker cannot rename, finish or reset the flow.
